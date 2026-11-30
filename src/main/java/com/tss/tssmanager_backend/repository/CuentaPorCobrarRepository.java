@@ -32,8 +32,12 @@ public interface CuentaPorCobrarRepository extends JpaRepository<CuentaPorCobrar
         """)
     List<CuentaPorCobrar> findAllWithRelations();
 
-    @Query("SELECT c.id FROM CuentaPorCobrar c WHERE c.comprobantePagoUrl IS NOT NULL OR SIZE(c.solicitudesFacturasNotas) > 0")
+    @Query("SELECT c.id FROM CuentaPorCobrar c WHERE SIZE(c.solicitudesFacturasNotas) > 0")
     List<Integer> findAllVinculatedIds();
+
+    @Query("SELECT c.id FROM CuentaPorCobrar c WHERE c.comprobantePagoUrl IS NOT NULL " +
+            "AND c.comprobantePagoUrl NOT IN ('ERROR_UPLOAD', 'UPLOADING')")
+    List<Integer> findAllConComprobanteIds();
     @Query("SELECT c FROM CuentaPorCobrar c WHERE c.fechaPago < :hoy AND c.estatus = :estatus")
     List<CuentaPorCobrar> findByFechaPagoBeforeAndEstatus(
             @Param("hoy") LocalDate hoy,

@@ -17,6 +17,9 @@ public interface SimRepository extends JpaRepository<Sim, Integer> {
     @Query("SELECT COUNT(s) FROM Sim s WHERE s.grupo = :grupo")
     Long countSimsByGrupo(Integer grupo);
 
+    @Query("SELECT MAX(s.grupo) FROM Sim s WHERE s.grupo NOT IN :reservados")
+    Integer findMaxGrupoExcluyendo(@Param("reservados") java.util.Collection<Integer> reservados);
+
     @Query("SELECT s.numero FROM Sim s WHERE s.grupo = :grupo AND s.principal = 'SI'")
     Optional<String> findNumeroPrincipalByGrupo(@Param("grupo") Integer grupo);
 
@@ -133,11 +136,16 @@ FROM "SIMs" s
 LEFT JOIN "Equipos" e ON s.equipo_imei = e.imei 
 WHERE (:grupo IS NULL OR s.grupo = :grupo)
 AND (:numero IS NULL OR s.numero ILIKE CONCAT('%', :numero, '%'))
+AND (
+    s.responsable = 'TSS'
+    OR (:grupo IS NOT NULL AND :grupo = 99)
+    OR (:numero IS NOT NULL AND :numero != '')
+)
 ORDER BY 
     CASE WHEN s.vigencia IS NULL THEN 1 ELSE 0 END,
     s.vigencia ASC,
     s.id DESC
-LIMIT 100
+LIMIT 500
 """, nativeQuery = true)
     List<Object[]> findSimsOptimizedWithLimit(@Param("grupo") Integer grupo,
                                               @Param("numero") String numero);

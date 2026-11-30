@@ -32,6 +32,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.awt.Color;
 import java.io.*;
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -45,6 +46,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -66,14 +68,40 @@ public class AdministradorDatosService {
     private final HistorialSaldosSimRepository historialSaldoRepository;
     private final UsuarioRepository usuarioRepository;
     private final AuditoriaRepository auditoriaRepository;
+    private final TelefonoContactoRepository telefonoContactoRepository;
+    private final CuentaPorCobrarRepository cuentaPorCobrarRepository;
+    private final CuentaPorPagarRepository cuentaPorPagarRepository;
     private final ResourceLoader resourceLoader;
     private final PlataformaService plataformaService;
+    private final Map<Class<?>, Method> cacheGetId = new ConcurrentHashMap<>();
 
     @Value("${app.archivos.exportaciones:/exportaciones}")
     private String rutaExportaciones;
 
     @Value("${app.archivos.importaciones:/importaciones}")
     private String rutaImportaciones;
+
+    private static final Map<String, List<String>> COLUMNAS_EXPORTACION = Map.of(
+            "empresas", List.of(
+                    "nombre",
+                    "propietario_id",
+                    "estatus",
+                    "sitio_web",
+                    "sector",
+                    "domicilio_fisico",
+                    "domicilio_fiscal",
+                    "rfc",
+                    "razon_social",
+                    "regimen_fiscal",
+                    "latitud",
+                    "longitud",
+                    "creado_por",
+                    "modificado_por",
+                    "fecha_creacion",
+                    "fecha_modificacion",
+                    "fecha_ultima_actividad"
+            )
+    );
 
     private final org.springframework.context.ApplicationContext applicationContext;
 
@@ -904,10 +932,10 @@ public class AdministradorDatosService {
 
             case "empresas":
                 if (filtrar) {
-                    datos = empresasRepository.findByFechaCreacionBetween(startInstant, endInstant)
+                    datos = empresasRepository.findByFechaCreacionBetweenWithRelaciones(startInstant, endInstant)
                             .stream().map(Object.class::cast).collect(Collectors.toList());
                 } else {
-                    datos = empresasRepository.findAll()
+                    datos = empresasRepository.findAllWithRelaciones()
                             .stream().map(Object.class::cast).collect(Collectors.toList());
                 }
                 break;
@@ -967,6 +995,21 @@ public class AdministradorDatosService {
                         .map(Object.class::cast).collect(Collectors.toList());
                 break;
 
+            case "telefonoContactos":
+                datos = telefonoContactoRepository.findAll().stream()
+                        .map(Object.class::cast).collect(Collectors.toList());
+                break;
+
+            case "cuentasPorCobrar":
+                datos = cuentaPorCobrarRepository.findAll().stream()
+                        .map(Object.class::cast).collect(Collectors.toList());
+                break;
+
+            case "cuentasPorPagar":
+                datos = cuentaPorPagarRepository.findAll().stream()
+                        .map(Object.class::cast).collect(Collectors.toList());
+                break;
+
             default:
                 datos = new ArrayList<>();
         }
@@ -996,18 +1039,19 @@ public class AdministradorDatosService {
                 return historialSaldoRepository.count();
             case "auditoria":
                 return auditoriaRepository.count();
+            case "telefonoContactos":
+                return telefonoContactoRepository.count();
+            case "cuentasPorCobrar":
+                return cuentaPorCobrarRepository.count();
+            case "cuentasPorPagar":
+                return cuentaPorPagarRepository.count();
             default:
                 return 0;
         }
     }
 
     private int exportarCSV(List<Object> datos, Path rutaArchivo, String tipoDatos) throws IOException {
-        Optional<PlantillaImportacion> plantillaOpt = plantillaRepository.findByTipoDatosAndActivoTrue(tipoDatos);
-        if (plantillaOpt.isEmpty()) {
-            throw new RuntimeException("Plantilla no encontrada para el tipo: " + tipoDatos);
-        }
-
-        String[] columnas = plantillaOpt.get().getCamposCsv().split(",");
+        String[] columnas = obtenerColumnasExportacion(tipoDatos);
 
         try (FileOutputStream fos = new FileOutputStream(rutaArchivo.toFile());
              OutputStreamWriter osw = new OutputStreamWriter(fos, StandardCharsets.UTF_8);
@@ -1028,22 +1072,15 @@ public class AdministradorDatosService {
 
     private int exportarPDF(List<Object> datos, Path rutaArchivo, String tipoDatos) throws IOException {
         try {
-            // Obtener configuración desde la base de datos
-            Optional<PlantillaImportacion> plantillaOpt = plantillaRepository.findByTipoDatosAndActivoTrue(tipoDatos);
-            if (plantillaOpt.isEmpty()) {
-                throw new RuntimeException("Plantilla no encontrada para el tipo: " + tipoDatos);
-            }
+            String[] columnas = obtenerColumnasExportacion(tipoDatos);
 
-            PlantillaImportacion plantilla = plantillaOpt.get();
-            String[] columnas = plantilla.getCamposCsv().split(",");
-
-            Document document = new Document(PageSize.A4, 36, 36, 54, 54);
+            Document document = new Document(PageSize.A4.rotate(), 20, 20, 40, 40);
             PdfWriter writer = PdfWriter.getInstance(document, new FileOutputStream(rutaArchivo.toFile()));
             document.open();
 
             // Título
             Font titleFont = FontFactory.getFont(FontFactory.HELVETICA, 18, Font.BOLD);
-            Paragraph title = new Paragraph(plantilla.getTipoDatos(), titleFont);
+            Paragraph title = new Paragraph(tipoDatos, titleFont);
             title.setAlignment(Element.ALIGN_CENTER);
             title.setSpacingAfter(20);
             document.add(title);
@@ -1105,6 +1142,8 @@ public class AdministradorDatosService {
     private List<String> extraerValores(Object objeto, String tipoDatos) {
         List<String> valores = new ArrayList<>();
 
+        valores.add(extraerId(objeto));
+
         switch (tipoDatos) {
             case "tratos":
                 Trato trato = (Trato) objeto;
@@ -1123,9 +1162,9 @@ public class AdministradorDatosService {
 
             case "empresas":
                 Empresa empresa = (Empresa) objeto;
-                valores.add(empresa.getNombre());
+                valores.add(empresa.getNombre() != null ? empresa.getNombre() : "");
                 valores.add(empresa.getPropietario() != null ? empresa.getPropietario().getId().toString() : "");
-                valores.add(empresa.getEstatus().toString());
+                valores.add(empresa.getEstatus() != null ? empresa.getEstatus().toString() : "");
                 valores.add(empresa.getSitioWeb() != null ? empresa.getSitioWeb() : "");
                 valores.add(empresa.getSector() != null ? empresa.getSector().getNombreSector() : "");
                 valores.add(empresa.getDomicilioFisico() != null ? empresa.getDomicilioFisico() : "");
@@ -1133,6 +1172,13 @@ public class AdministradorDatosService {
                 valores.add(empresa.getRfc() != null ? empresa.getRfc() : "");
                 valores.add(empresa.getRazonSocial() != null ? empresa.getRazonSocial() : "");
                 valores.add(empresa.getRegimenFiscal() != null ? empresa.getRegimenFiscal() : "");
+                valores.add(empresa.getLatitud() != null ? empresa.getLatitud().toString() : "");
+                valores.add(empresa.getLongitud() != null ? empresa.getLongitud().toString() : "");
+                valores.add(empresa.getCreadoPor() != null ? empresa.getCreadoPor() : "");
+                valores.add(empresa.getModificadoPor() != null ? empresa.getModificadoPor() : "");
+                valores.add(formatearInstant(empresa.getFechaCreacion()));
+                valores.add(formatearInstant(empresa.getFechaModificacion()));
+                valores.add(formatearInstant(empresa.getFechaUltimaActividad()));
                 break;
 
             case "contactos":
@@ -1205,7 +1251,6 @@ public class AdministradorDatosService {
 
             case "auditoria":
                 Auditoria audit = (Auditoria) objeto;
-                valores.add(audit.getId().toString());
                 valores.add(audit.getTabla());
                 valores.add(audit.getAccion());
                 valores.add(audit.getRegistroId() != null ? audit.getRegistroId().toString() : "");
@@ -1225,17 +1270,98 @@ public class AdministradorDatosService {
                 }
                 break;
 
+            case "telefonoContactos":
+                TelefonoContacto tel = (TelefonoContacto) objeto;
+                valores.add(tel.getContacto() != null ? tel.getContacto().getId().toString() : "");
+                valores.add(tel.getTelefono());
+                break;
+
+            case "cuentasPorCobrar":
+                CuentaPorCobrar cpc = (CuentaPorCobrar) objeto;
+                valores.add(cpc.getFolio());
+                valores.add(cpc.getFechaPago() != null ? cpc.getFechaPago().toString() : "");
+                valores.add(cpc.getCliente() != null ? cpc.getCliente().getNombre() : "");
+                valores.add(cpc.getCotizacion() != null ? cpc.getCotizacion().getId().toString() : "");
+                valores.add(cpc.getCantidadCobrar() != null ? cpc.getCantidadCobrar().toString() : "0");
+                valores.add(cpc.getMontoPagado() != null ? cpc.getMontoPagado().toString() : "0");
+                valores.add(cpc.getSaldoPendiente() != null ? cpc.getSaldoPendiente().toString() : "0");
+                valores.add(cpc.getEstatus() != null ? cpc.getEstatus().name() : "");
+                valores.add(cpc.getEsquema() != null ? cpc.getEsquema().name() : "");
+                break;
+
+            case "cuentasPorPagar":
+                CuentaPorPagar cpp = (CuentaPorPagar) objeto;
+                valores.add(cpp.getFolio());
+                valores.add(cpp.getFechaPago() != null ? cpp.getFechaPago().toString() : "");
+                valores.add(cpp.getCuenta() != null ? cpp.getCuenta().getId().toString() : "");
+                valores.add(cpp.getMonto() != null ? cpp.getMonto().toString() : "0");
+                valores.add(cpp.getMontoPagado() != null ? cpp.getMontoPagado().toString() : "0");
+                valores.add(cpp.getSaldoPendiente() != null ? cpp.getSaldoPendiente().toString() : "0");
+                valores.add(cpp.getFormaPago() != null ? cpp.getFormaPago() : "");
+                valores.add(cpp.getEstatus() != null ? cpp.getEstatus() : "");
+                break;
+
             default:
-                Optional<PlantillaImportacion> plantillaOpt = plantillaRepository.findByTipoDatosAndActivoTrue(tipoDatos);
-                if (plantillaOpt.isPresent()) {
-                    String[] columnas = plantillaOpt.get().getCamposCsv().split(",");
-                    for (int i = 0; i < columnas.length; i++) {
-                        valores.add("");
-                    }
+                for (int i = 0; i < columnasSinId(tipoDatos).size(); i++) {
+                    valores.add("");
                 }
                 break;
         }
         return valores;
+    }
+
+    private String extraerId(Object objeto) {
+        if (objeto == null) return "";
+        try {
+            Method getId = cacheGetId.computeIfAbsent(objeto.getClass(), clase -> {
+                try {
+                    return clase.getMethod("getId");
+                } catch (NoSuchMethodException e) {
+                    return null;
+                }
+            });
+            if (getId == null) return "";
+            Object valor = getId.invoke(objeto);
+            return valor != null ? valor.toString() : "";
+        } catch (Exception e) {
+            System.err.println("No se pudo extraer el id de " + objeto.getClass().getSimpleName()
+                    + ": " + e.getMessage());
+            return "";
+        }
+    }
+
+    private List<String> columnasSinId(String tipoDatos) {
+        List<String> personalizadas = COLUMNAS_EXPORTACION.get(tipoDatos);
+        if (personalizadas != null) {
+            return new ArrayList<>(personalizadas);
+        }
+
+        Optional<PlantillaImportacion> plantillaOpt =
+                plantillaRepository.findByTipoDatosAndActivoTrue(tipoDatos);
+        if (plantillaOpt.isEmpty()) {
+            throw new RuntimeException("Plantilla no encontrada para el tipo: " + tipoDatos);
+        }
+        return Arrays.stream(plantillaOpt.get().getCamposCsv().split(","))
+                .map(String::trim)
+                .filter(c -> !c.isEmpty())
+                .filter(c -> !c.equalsIgnoreCase("id"))
+                .collect(Collectors.toList());
+    }
+
+    private static final DateTimeFormatter FORMATO_FECHA_EXPORT =
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+
+    private String formatearInstant(Instant instante) {
+        if (instante == null) return "";
+        return LocalDateTime.ofInstant(instante, ZoneId.of("America/Mexico_City"))
+                .format(FORMATO_FECHA_EXPORT);
+    }
+
+    private String[] obtenerColumnasExportacion(String tipoDatos) {
+        List<String> columnas = new ArrayList<>();
+        columnas.add("id");
+        columnas.addAll(columnasSinId(tipoDatos));
+        return columnas.toArray(new String[0]);
     }
 
     private String formatearTamaño(long bytes) {

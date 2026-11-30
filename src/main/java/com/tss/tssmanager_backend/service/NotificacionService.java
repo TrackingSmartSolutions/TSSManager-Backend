@@ -1527,22 +1527,8 @@ public class NotificacionService {
 
                         actividadMap.put("minutosRestantes", minutosRestantes);
 
-                        // VERIFICAR si ya se mostró este popup
-                        if (!notificacionPopupMostradaRepository.existsByActividadIdAndUsuarioId(
-                                actividad.getId(), userId)) {
-
-                            // Registrar que se va a mostrar
-                            NotificacionPopupMostrada registro = new NotificacionPopupMostrada();
-                            registro.setActividadId(actividad.getId());
-                            registro.setUsuarioId(userId);
-                            registro.setFechaMostrado(obtenerInstantLocal());
-                            notificacionPopupMostradaRepository.save(registro);
-
-                            actividadesProximas.add(actividadMap);
-                            logger.info("Popup programado para actividad {} - Usuario {}", actividad.getId(), userId);
-                        } else {
-                            logger.debug("Popup ya mostrado para actividad {} - Usuario {}", actividad.getId(), userId);
-                        }
+                        actividadesProximas.add(actividadMap);
+                        logger.info("Enviando actividad {} al frontend - Usuario {}", actividad.getId(), userId);
                     }
                 }
             }

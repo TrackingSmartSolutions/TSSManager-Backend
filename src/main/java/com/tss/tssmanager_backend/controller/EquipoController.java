@@ -3,7 +3,6 @@ package com.tss.tssmanager_backend.controller;
 import com.tss.tssmanager_backend.dto.EquiposEstatusDTO;
 import com.tss.tssmanager_backend.entity.Equipo;
 import com.tss.tssmanager_backend.enums.EstatusEquipoEnum;
-import com.tss.tssmanager_backend.enums.PlataformaEquipoEnum;
 import com.tss.tssmanager_backend.enums.TipoActivacionEquipoEnum;
 import com.tss.tssmanager_backend.enums.TipoEquipoEnum;
 import com.tss.tssmanager_backend.service.EquipoService;
@@ -226,11 +225,11 @@ public class EquipoController {
         logger.debug("Llamada al endpoint /dashboard-estatus");
         try {
             Map<String, Object> data = service.obtenerDashboardEstatusOptimizado();
-            logger.debug("Datos obtenidos: {}", data.keySet());  // Log keys para no imprimir todo
+            logger.debug("Datos obtenidos: {}", data.keySet());
             return ResponseEntity.ok(data);
         } catch (Exception e) {
             logger.error("Error en controller al obtener dashboard: {}", e.getMessage(), e);
-            throw e;  // Re-lanza para que se maneje globalmente
+            throw e;
         }
     }
 
@@ -256,5 +255,16 @@ public class EquipoController {
     public ResponseEntity<Void> actualizarEquiposExpirados() {
         service.actualizarEquiposExpirados();
         return ResponseEntity.ok().build();
+    }
+
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'EMPLEADO', 'GESTOR')")
+    @GetMapping("/consultar-apis-gps")
+    public ResponseEntity<Map<String, Map<String, String>>> consultarApisGps() {
+        try {
+            Map<String, Map<String, String>> respuesta = service.obtenerEstatusDesdeApis();
+            return ResponseEntity.ok(respuesta);
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().build();
+        }
     }
 }

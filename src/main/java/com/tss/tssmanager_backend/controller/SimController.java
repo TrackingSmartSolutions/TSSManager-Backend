@@ -1,6 +1,5 @@
 package com.tss.tssmanager_backend.controller;
 
-import com.tss.tssmanager_backend.dto.PagedResponseDTO;
 import com.tss.tssmanager_backend.dto.SimDTO;
 import com.tss.tssmanager_backend.entity.Equipo;
 import com.tss.tssmanager_backend.entity.HistorialSaldosSim;
@@ -14,6 +13,7 @@ import jakarta.persistence.EntityNotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.math.BigDecimal;
 import java.sql.Date;
@@ -145,7 +145,7 @@ public class SimController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<Sim> actualizarSim(@PathVariable Integer id, @RequestBody Map<String, Object> simData) {
+    public ResponseEntity<?> actualizarSim(@PathVariable Integer id, @RequestBody Map<String, Object> simData) {
         try {
             Sim sim = simService.obtenerSim(id);
             sim.setNumero((String) simData.get("numero"));
@@ -185,7 +185,19 @@ public class SimController {
             Sim simActualizada = simService.guardarSim(sim);
             return ResponseEntity.ok(simActualizada);
         } catch (IllegalStateException | IllegalArgumentException | EntityNotFoundException e) {
-            return ResponseEntity.badRequest().body(null);
+            System.err.println("Error al actualizar SIM " + id + ": " + e.getMessage());
+            Map<String, Object> errorResponse = new HashMap<>();
+            errorResponse.put("error", "Estado inválido");
+            errorResponse.put("message", e.getMessage());
+            errorResponse.put("timestamp", LocalDateTime.now());
+            return ResponseEntity.badRequest().body(errorResponse);
+        } catch (Exception e) {
+            e.printStackTrace();
+            Map<String, Object> errorResponse = new HashMap<>();
+            errorResponse.put("error", "Error interno");
+            errorResponse.put("message", e.getMessage());
+            errorResponse.put("timestamp", LocalDateTime.now());
+            return ResponseEntity.status(500).body(errorResponse);
         }
     }
 
@@ -381,5 +393,17 @@ public class SimController {
         } catch (Exception e) {
             return ResponseEntity.badRequest().build();
         }
+    }
+
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    @PostMapping("/reparar-cuentas-por-pagar")
+    public ResponseEntity<Map<String, Object>> repararCuentasPorPagar() {
+        return ResponseEntity.ok(simService.repararTodasLasCuentasPorPagarPorEquipo());
+    }
+
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    @PostMapping("/reparar-cuenta-por-pagar/{numeroSim}")
+    public ResponseEntity<Map<String, Object>> repararCuentaPorPagarUnaSim(@PathVariable String numeroSim) {
+        return ResponseEntity.ok(simService.repararCuentaPorPagarPorNumeroSim(numeroSim));
     }
 }

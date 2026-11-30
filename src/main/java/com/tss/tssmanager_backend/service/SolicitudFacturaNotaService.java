@@ -265,7 +265,7 @@ public class SolicitudFacturaNotaService {
 
                 String domicilioFiscal = solicitud.getCliente().getDomicilioFiscal().toLowerCase();
                 boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
-                boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d{4}\\b.*");
+                boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d+\\b.*");
 
                 if (cpMatch || hasGuanajuato) {
                     isrEstatal = subtotal.multiply(new BigDecimal("0.02"));
@@ -342,7 +342,7 @@ public class SolicitudFacturaNotaService {
 
                     String domicilioFiscal = existingSolicitud.getCliente().getDomicilioFiscal().toLowerCase();
                     boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
-                    boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d{4}\\b.*");
+                    boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d+\\b.*");
 
                     isrFederal = subtotal.multiply(new BigDecimal("0.0125"));
 
@@ -807,7 +807,7 @@ public class SolicitudFacturaNotaService {
         rightTable.addCell(totalsHeaderCell);
 
         if (solicitud.getTipo() == TipoDocumentoSolicitudEnum.NOTA) {
-            addTotalRow(rightTable, "Total:", formatCurrency(solicitud.getSubtotal()),
+            addTotalRow(rightTable, "Total:", formatCurrency(solicitud.getTotal()),
                     totalFont, totalFont, azulClaro);
         } else {
             addTotalRow(rightTable, "Subtotal:", formatCurrency(solicitud.getSubtotal()),
@@ -823,7 +823,7 @@ public class SolicitudFacturaNotaService {
 
                 String domicilioFiscal = solicitud.getCliente().getDomicilioFiscal().toLowerCase();
                 boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
-                boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d{4}\\b.*");
+                boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d+\\b.*");
 
                 if (cpMatch || hasGuanajuato) {
                     BigDecimal isrEstatal = solicitud.getSubtotal().multiply(new BigDecimal("0.02"));

@@ -27,19 +27,23 @@ public interface ContactoRepository extends JpaRepository<Contacto, Integer> {
     List<Contacto> findByNombreAndPropietario_Id(String nombre, Integer propietarioId);
 
     @Query("SELECT COUNT(c) FROM Contacto c " +
-            "LEFT JOIN c.correos cor " +
-            "LEFT JOIN c.telefonos tel " +
             "WHERE c.empresa.id = :empresaId " +
-            "AND (:excludeId IS NULL OR c.id != :excludeId) " +
-            "AND (" +
-            "   (LOWER(c.nombre) = LOWER(:nombre)) " +
-            "   OR (cor.correo IN :correos) " +
-            "   OR (tel.telefono IN :telefonos) " +
-            ")")
-    Long countDuplicados(@Param("empresaId") Integer empresaId,
-                         @Param("nombre") String nombre,
-                         @Param("correos") List<String> correos,
-                         @Param("telefonos") List<String> telefonos,
-                         @Param("excludeId") Integer excludeId);
+            "AND (:excludeId IS NULL OR c.id <> :excludeId) " +
+            "AND LOWER(TRIM(c.nombre)) = LOWER(TRIM(:nombre))")
+    long countByNombreEnEmpresa(@Param("empresaId") Integer empresaId,
+                                @Param("nombre") String nombre,
+                                @Param("excludeId") Integer excludeId);
+
+    @Query("SELECT DISTINCT c FROM Contacto c JOIN c.correos cor " +
+            "WHERE (:excludeId IS NULL OR c.id <> :excludeId) " +
+            "AND LOWER(TRIM(cor.correo)) IN :correos")
+    List<Contacto> findByCorreosIn(@Param("correos") List<String> correos,
+                                   @Param("excludeId") Integer excludeId);
+
+    @Query("SELECT DISTINCT c FROM Contacto c LEFT JOIN c.telefonos tel " +
+            "WHERE (:excludeId IS NULL OR c.id <> :excludeId) " +
+            "AND (TRIM(tel.telefono) IN :numeros OR TRIM(c.celular) IN :numeros)")
+    List<Contacto> findByNumerosIn(@Param("numeros") List<String> numeros,
+                                   @Param("excludeId") Integer excludeId);
 
 }

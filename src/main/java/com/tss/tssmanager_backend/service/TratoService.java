@@ -684,7 +684,14 @@ public class TratoService {
         actividad.setInformacion(actividadDTO.getInformacion());
         actividad.setSiguienteAccion(actividadDTO.getSiguienteAccion());
         actividad.setNotas(actividadDTO.getNotas());
-        actividad.setMedio(actividadDTO.getMedio());
+        if (actividadDTO.getMedio() != null) {
+            actividad.setMedio(actividadDTO.getMedio());
+        }
+        if (TipoActividadEnum.REUNION.equals(actividad.getTipo()) &&
+                ModalidadActividadEnum.PRESENCIAL.equals(actividad.getModalidad()) &&
+                actividadDTO.getMedio() == null) {
+            actividad.setMedio(MedioReunionEnum.PRESENCIAL);
+        }
         actividad.setFechaModificacion(Instant.now());
 
         Actividad updatedActividad = actividadRepository.save(actividad);
@@ -1846,7 +1853,12 @@ public class TratoService {
         actividadTemporal.setInteres(interaccionDTO.getInteres());
         actividadTemporal.setInformacion(interaccionDTO.getInformacion());
         actividadTemporal.setSiguienteAccion(interaccionDTO.getSiguienteAccion());
-        actividadTemporal.setMedio(interaccionDTO.getMedio());
+        if (TipoActividadEnum.REUNION.equals(interaccionDTO.getTipo()) &&
+                interaccionDTO.getMedio() == null) {
+            actividadTemporal.setMedio(MedioReunionEnum.PRESENCIAL);
+        } else {
+            actividadTemporal.setMedio(interaccionDTO.getMedio());
+        }
         actividadTemporal.setNotas(interaccionDTO.getNotas());
         actividadTemporal.setFechaCreacion(Instant.now());
         actividadTemporal.setFechaModificacion(Instant.now());
@@ -1888,7 +1900,14 @@ public class TratoService {
         actividad.setInformacion(actividadDTO.getInformacion());
         actividad.setSiguienteAccion(actividadDTO.getSiguienteAccion());
         actividad.setNotas(actividadDTO.getNotas());
-        actividad.setMedio(actividadDTO.getMedio());
+        if (actividadDTO.getMedio() != null) {
+            actividad.setMedio(actividadDTO.getMedio());
+        }
+        if (TipoActividadEnum.REUNION.equals(actividad.getTipo()) &&
+                ModalidadActividadEnum.PRESENCIAL.equals(actividad.getModalidad()) &&
+                actividadDTO.getMedio() == null) {
+            actividad.setMedio(MedioReunionEnum.PRESENCIAL);
+        }
         actividad.setFechaModificacion(Instant.now());
 
         Actividad updatedActividad = actividadRepository.save(actividad);

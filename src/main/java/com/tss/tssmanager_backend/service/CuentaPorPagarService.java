@@ -49,7 +49,14 @@ public class CuentaPorPagarService {
     @Lazy
     private ComisionService comisionService;
 
+    @Autowired
+    @org.springframework.context.annotation.Lazy
+    private SimService simService;
+
     private static final Logger logger = LoggerFactory.getLogger(CuentaPorPagarService.class);
+
+    /** Forma de pago por defecto para cuentas regeneradas de SIMs: 28 = Tarjeta de débito. */
+    private static final String FORMA_PAGO_DEFAULT_SIM = "28";
 
     public List<CuentaPorPagar> obtenerTodas(String estatus) {
 
@@ -62,8 +69,13 @@ public class CuentaPorPagarService {
 
     @Transactional
     public void marcarComoPagada(Integer id, LocalDate fechaPago, BigDecimal montoPago, String formaPago, Integer usuarioId, boolean regenerarAutomaticamente, Integer cantidadCreditos) {
-        CuentaPorPagar cuenta = cuentasPorPagarRepository.findById(id)
+        CuentaPorPagar cuenta = cuentasPorPagarRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new IllegalArgumentException("Cuenta por pagar no encontrada con ID: " + id));
+
+        if ("Pagado".equals(cuenta.getEstatus())) {
+            logger.warn("Intento de pago sobre cuenta ya pagada. ID: {}", id);
+            throw new IllegalArgumentException("La cuenta por pagar " + id + " ya está pagada.");
+        }
 
         Transaccion transaccionOriginal = transaccionRepository.findById(cuenta.getTransaccion().getId())
                 .orElseThrow(() -> new IllegalArgumentException("Transacción no encontrada"));
@@ -319,11 +331,10 @@ public class CuentaPorPagarService {
 
         boolean esUltimaCuentaDeLaSerie = cuentaPagada.getNumeroPago().equals(cuentaPagada.getTotalPagos());
         boolean noEsUnica = !transaccionOriginal.getEsquema().name().equals("UNICA");
+        boolean estaLigadaASim = cuentaPagada.getSim() != null;
 
         if (esUltimaCuentaDeLaSerie && noEsUnica) {
-            System.out.println("Última cuenta de la serie pagada para transacción " + transaccionOriginal.getId());
-
-            if (regenerarAutomaticamente) {
+            if (regenerarAutomaticamente || estaLigadaASim) {
                 regenerarCuentasPorPagar(transaccionOriginal, fechaPagoReal, null, formaPago);
             }
         }
@@ -347,26 +358,44 @@ public class CuentaPorPagarService {
         regenerarCuentasPorPagarManual(transaccionId, fechaUltimoPago, null, null);
     }
 
-    @Transactional
     private void regenerarCuentasPorPagar(Transaccion transaccionOriginal, LocalDate fechaUltimoPago) {
         regenerarCuentasPorPagar(transaccionOriginal, fechaUltimoPago, null, null);
     }
 
-    @Transactional
     private void regenerarCuentasPorPagar(Transaccion transaccionOriginal, LocalDate fechaUltimoPago, BigDecimal nuevoMonto, String nuevaFormaPago) {
         try {
-            // Obtener la SIM asociada ANTES de crear la nueva transacción
             Sim simAsociada = null;
             List<CuentaPorPagar> cuentasOriginales = cuentasPorPagarRepository.findByTransaccionId(transaccionOriginal.getId());
             if (!cuentasOriginales.isEmpty() && cuentasOriginales.get(0).getSim() != null) {
                 simAsociada = cuentasOriginales.get(0).getSim();
             }
 
+            if (simAsociada != null) {
+                long abiertas = cuentasPorPagarRepository.countCuentasAbiertasPorSim(simAsociada.getId());
+                if (abiertas > 0) {
+                    logger.warn("REGENERACION OMITIDA - SIM {} (id {}) ya tiene {} cuenta(s) abierta(s). " +
+                                    "Transaccion origen: {}",
+                            simAsociada.getNumero(), simAsociada.getId(), abiertas, transaccionOriginal.getId());
+                    return;
+                }
+            }
+
+            if (simAsociada != null && nuevoMonto == null) {
+                nuevoMonto = simAsociada.getRecarga();
+            }
+
             Transaccion nuevaTransaccion = new Transaccion();
             nuevaTransaccion.setFecha(fechaUltimoPago);
             nuevaTransaccion.setTipo(transaccionOriginal.getTipo());
             nuevaTransaccion.setCategoria(transaccionOriginal.getCategoria());
-            nuevaTransaccion.setCuenta(transaccionOriginal.getCuenta());
+
+            if (simAsociada != null) {
+                com.tss.tssmanager_backend.entity.CuentasTransacciones cuentaCorrecta =
+                        simService.resolverCuentaParaSim(simAsociada, transaccionOriginal.getCategoria());
+                nuevaTransaccion.setCuenta(cuentaCorrecta);
+            } else {
+                nuevaTransaccion.setCuenta(transaccionOriginal.getCuenta());
+            }
 
             nuevaTransaccion.setMonto(nuevoMonto != null ? nuevoMonto : transaccionOriginal.getMonto());
             nuevaTransaccion.setEsquema(transaccionOriginal.getEsquema());
@@ -374,11 +403,15 @@ public class CuentaPorPagarService {
             LocalDate proximaFechaPago = calcularProximaFechaPago(fechaUltimoPago, transaccionOriginal.getEsquema());
             nuevaTransaccion.setFechaPago(proximaFechaPago);
 
-            if (nuevaFormaPago != null && !nuevaFormaPago.isEmpty()) {
-                nuevaTransaccion.setFormaPago(nuevaFormaPago);
+            String formaPagoFinal;
+            if (simAsociada != null) {
+                formaPagoFinal = FORMA_PAGO_DEFAULT_SIM;
+            } else if (nuevaFormaPago != null && !nuevaFormaPago.isEmpty()) {
+                formaPagoFinal = nuevaFormaPago;
             } else {
-                nuevaTransaccion.setFormaPago(transaccionOriginal.getFormaPago());
+                formaPagoFinal = transaccionOriginal.getFormaPago();
             }
+            nuevaTransaccion.setFormaPago(formaPagoFinal);
 
             String notaOriginal = transaccionOriginal.getNotas() != null ? transaccionOriginal.getNotas() : "";
             String notaLimpia = limpiarNotaRegenerada(notaOriginal);
@@ -390,12 +423,23 @@ public class CuentaPorPagarService {
 
             transaccionService.agregarTransaccion(nuevaTransaccion);
 
-            if (simAsociada != null) {
-                List<CuentaPorPagar> nuevasCuentas = cuentasPorPagarRepository.findByTransaccionId(nuevaTransaccion.getId());
-                for (CuentaPorPagar nuevaCuenta : nuevasCuentas) {
+            LocalDate hoy = LocalDate.now(ZoneId.of("America/Mexico_City"));
+            List<CuentaPorPagar> nuevasCuentas = cuentasPorPagarRepository.findByTransaccionId(nuevaTransaccion.getId());
+
+            for (CuentaPorPagar nuevaCuenta : nuevasCuentas) {
+                if (simAsociada != null) {
                     nuevaCuenta.setSim(simAsociada);
-                    cuentasPorPagarRepository.save(nuevaCuenta);
+                    nuevaCuenta.setFormaPago(FORMA_PAGO_DEFAULT_SIM);
                 }
+                if ("Pendiente".equals(nuevaCuenta.getEstatus())
+                        && nuevaCuenta.getFechaPago() != null
+                        && nuevaCuenta.getFechaPago().isBefore(hoy)) {
+                    nuevaCuenta.setEstatus("Vencida");
+                }
+                cuentasPorPagarRepository.save(nuevaCuenta);
+            }
+
+            if (simAsociada != null) {
                 System.out.println("SIM " + simAsociada.getNumero() + " asociada a " + nuevasCuentas.size() + " nuevas cuentas por pagar");
             }
 
@@ -447,6 +491,14 @@ public class CuentaPorPagarService {
                 .orElse(null);
 
         if (cuenta == null) return;
+        Integer cuentaTxId  = transaccion.getCuenta() != null ? transaccion.getCuenta().getId() : null;
+        Integer cuentaCppId = cuenta.getCuenta() != null ? cuenta.getCuenta().getId() : null;
+        if (cuentaTxId != null && cuentaCppId != null && !cuentaTxId.equals(cuentaCppId)) {
+            logger.warn("REVERSION OMITIDA - La transaccion {} apunta a la cuenta por pagar {} " +
+                            "pero pertenece a otra cuenta contable (tx: {}, cpp: {}). Revisar manualmente.",
+                    transaccion.getId(), cuenta.getId(), cuentaTxId, cuentaCppId);
+            return;
+        }
 
         BigDecimal montoEliminado = transaccion.getMonto();
         BigDecimal pagadoActual = cuenta.getMontoPagado() != null ? cuenta.getMontoPagado() : BigDecimal.ZERO;
@@ -460,7 +512,7 @@ public class CuentaPorPagarService {
         BigDecimal nuevoSaldo = cuenta.getMonto().subtract(nuevoPagado);
         cuenta.setSaldoPendiente(nuevoSaldo);
 
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = LocalDate.now(ZoneId.of("America/Mexico_City"));
 
         if (nuevoSaldo.compareTo(BigDecimal.ZERO) <= 0) {
             cuenta.setEstatus("Pagado");
@@ -490,8 +542,8 @@ public class CuentaPorPagarService {
     @Transactional
     public void eliminarCuentasPendientesPorSim(Integer simId) {
         try {
-            cuentasPorPagarRepository.deleteBySimIdAndEstatusPendiente(simId);
-            System.out.println("Cuentas por pagar pendientes eliminadas para SIM ID: " + simId);
+            int eliminadas = cuentasPorPagarRepository.deleteBySimIdSinPagos(simId);
+            System.out.println(eliminadas + " cuentas por pagar (Pendiente/Vencida sin pagos) eliminadas para SIM ID: " + simId);
         } catch (Exception e) {
             System.err.println("Error al eliminar cuentas por pagar pendientes: " + e.getMessage());
             throw new RuntimeException("Error al eliminar cuentas por pagar asociadas a la SIM", e);

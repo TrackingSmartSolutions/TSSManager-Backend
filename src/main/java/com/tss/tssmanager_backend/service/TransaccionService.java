@@ -24,6 +24,8 @@ import java.util.List;
 @Service
 public class TransaccionService {
 
+    private static final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(TransaccionService.class);
+
     @Autowired
     private TransaccionRepository transaccionRepository;
     @Autowired
@@ -47,6 +49,7 @@ public class TransaccionService {
     public void eliminarTransaccion(Integer id) {
         Transaccion transaccion = transaccionRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("La transacción no existe."));
+
         if (transaccion.getCuentaPorPagarId() != null) {
             cuentaPorPagarService.revertirPagoDesdeTransaccion(transaccion);
         }
@@ -122,7 +125,6 @@ public class TransaccionService {
         }
     }
 
-    @Transactional
     private CuentasTransacciones crearCuentaSiNoExiste(String nombreCuenta, Integer categoriaId) {
         // Buscar la categoría por ID
         CategoriaTransacciones categoria = categoriaRepository.findById(categoriaId)
@@ -162,6 +164,8 @@ public class TransaccionService {
 
             cuentaPorPagar.setFechaPago(fechaPago);
             cuentaPorPagar.setMonto(monto);
+            cuentaPorPagar.setMontoPagado(BigDecimal.ZERO);
+            cuentaPorPagar.setSaldoPendiente(monto);
             cuentaPorPagar.setFormaPago(formaPago);
             cuentaPorPagar.setEstatus("Pendiente");
             cuentaPorPagar.setNota(nota);

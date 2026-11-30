@@ -131,6 +131,17 @@ public class CuentaPorCobrarService {
                 cuenta.setCantidadCobrar(totalCuenta);
             }
 
+            if (listaConceptos.isEmpty()) {
+                logger.error("Ningún concepto coincidió. Recibidos: {} | Disponibles en cotización: {}",
+                        conceptosSeleccionados,
+                        cotizacion.getUnidades().stream()
+                                .map(UnidadCotizacion::getConcepto)
+                                .collect(Collectors.toList()));
+                throw new IllegalArgumentException(
+                        "Ningún concepto de la cotización coincide con los seleccionados. " +
+                                "No se generó la cuenta por cobrar.");
+            }
+
             cuenta.setConceptos(listaConceptos);
             cuenta.setSaldoPendiente(cuenta.getCantidadCobrar());
             cuenta.setFolio(generateFolio(cliente.getNombre(), i + 1));
@@ -295,50 +306,57 @@ public class CuentaPorCobrarService {
     }
 
     private void actualizarSolicitudesVinculadas(CuentaPorCobrar cuenta) {
-        if (cuenta.getSolicitudesFacturasNotas() != null && !cuenta.getSolicitudesFacturasNotas().isEmpty()) {
+        if (cuenta.getSolicitudesFacturasNotas() == null || cuenta.getSolicitudesFacturasNotas().isEmpty()) {
+            return;
+        }
 
-            String nuevosConceptosTexto = cuenta.getConceptos().stream()
-                    .map(ConceptoCuenta::getConcepto)
-                    .collect(Collectors.joining(", "));
-            for (SolicitudFacturaNota solicitud : cuenta.getSolicitudesFacturasNotas()) {
-                // Actualizar el subtotal con el nuevo monto de la cuenta
-                solicitud.setSubtotal(cuenta.getCantidadCobrar());
-                solicitud.setConceptosSeleccionados(nuevosConceptosTexto);
-                // Recalcular IVA (16%)
-                BigDecimal iva = cuenta.getCantidadCobrar().multiply(new BigDecimal("0.16"));
-                solicitud.setIva(iva);
+        String nuevosConceptosTexto = cuenta.getConceptos().stream()
+                .map(ConceptoCuenta::getConcepto)
+                .collect(Collectors.joining(", "));
 
-                // Calcular retenciones si aplica
-                BigDecimal isrEstatal = BigDecimal.ZERO;
-                BigDecimal isrFederal = BigDecimal.ZERO;
+        BigDecimal subtotal = cuenta.getCantidadCobrar();
 
-                if (solicitud.getTipo() == TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA &&
-                        (solicitud.getCliente().getRegimenFiscal().equals("601") ||
-                                solicitud.getCliente().getRegimenFiscal().equals("627"))) {
+        for (SolicitudFacturaNota solicitud : cuenta.getSolicitudesFacturasNotas()) {
 
-                    String domicilioFiscal = solicitud.getCliente().getDomicilioFiscal().toLowerCase();
+            solicitud.setSubtotal(subtotal);
+            solicitud.setConceptosSeleccionados(nuevosConceptosTexto);
+
+            BigDecimal iva = BigDecimal.ZERO;
+            BigDecimal isrEstatal = BigDecimal.ZERO;
+            BigDecimal isrFederal = BigDecimal.ZERO;
+
+            if (solicitud.getTipo() == TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA
+                    && solicitud.getCliente() != null) {
+
+                iva = subtotal.multiply(new BigDecimal("0.16"));
+
+                String regimen = solicitud.getCliente().getRegimenFiscal();
+                if ("601".equals(regimen) || "627".equals(regimen)) {
+                    String domicilioFiscal = solicitud.getCliente().getDomicilioFiscal() != null
+                            ? solicitud.getCliente().getDomicilioFiscal().toLowerCase()
+                            : "";
                     boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
                     boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d{4}\\b.*");
 
+                    isrFederal = subtotal.multiply(new BigDecimal("0.0125"));
                     if (cpMatch || hasGuanajuato) {
-                        isrEstatal = cuenta.getCantidadCobrar().multiply(new BigDecimal("0.02"));
-                        isrFederal = cuenta.getCantidadCobrar().multiply(new BigDecimal("0.0125"));
-                    } else if (!cpMatch && !hasGuanajuato) {
-                        isrFederal = cuenta.getCantidadCobrar().multiply(new BigDecimal("0.0125"));
+                        isrEstatal = subtotal.multiply(new BigDecimal("0.02"));
                     }
                 }
-
-                BigDecimal total = cuenta.getCantidadCobrar().add(iva).subtract(isrEstatal).subtract(isrFederal);
-                solicitud.setTotal(total);
-
-                solicitud.setImporteLetra(cotizacionService.convertToLetter(total));
-
-                solicitud.setFechaModificacion(java.time.LocalDateTime.now());
-
-                logger.info("Actualizando solicitud ID {} - Nuevo subtotal: {}, Total: {}",
-                        solicitud.getId(), cuenta.getCantidadCobrar(), total);
             }
+
+            BigDecimal total = subtotal.add(iva).subtract(isrEstatal).subtract(isrFederal);
+
+            solicitud.setIva(iva);
+            solicitud.setTotal(total);
+            solicitud.setImporteLetra(cotizacionService.convertToLetter(total));
+            solicitud.setFechaModificacion(java.time.LocalDateTime.now());
+
+            logger.info("Solicitud ID {} ({}) actualizada. Subtotal: {}, IVA: {}, Total: {}",
+                    solicitud.getId(), solicitud.getTipo(), subtotal, iva, total);
         }
+
+        solicitudFacturaNotaRepository.saveAll(cuenta.getSolicitudesFacturasNotas());
     }
 
     @Transactional
@@ -637,10 +655,27 @@ public class CuentaPorCobrarService {
     }
 
     @Transactional(readOnly = true)
-    public boolean isVinculada(Integer id) {
+    public boolean tieneSolicitudGenerada(Integer id) {
         CuentaPorCobrar cuenta = cuentaPorCobrarRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Cuenta por cobrar no encontrada con id: " + id));
-        return cuenta.getComprobantePagoUrl() != null || !cuenta.getSolicitudesFacturasNotas().isEmpty();
+        return cuenta.getSolicitudesFacturasNotas() != null
+                && !cuenta.getSolicitudesFacturasNotas().isEmpty();
+    }
+
+    @Transactional(readOnly = true)
+    public boolean tieneComprobantePago(Integer id) {
+        CuentaPorCobrar cuenta = cuentaPorCobrarRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Cuenta por cobrar no encontrada con id: " + id));
+        String url = cuenta.getComprobantePagoUrl();
+        return url != null && !url.isBlank()
+                && !"ERROR_UPLOAD".equals(url)
+                && !"UPLOADING".equals(url);
+    }
+
+    @Deprecated
+    @Transactional(readOnly = true)
+    public boolean isVinculada(Integer id) {
+        return tieneSolicitudGenerada(id);
     }
 
     @Transactional(readOnly = true)

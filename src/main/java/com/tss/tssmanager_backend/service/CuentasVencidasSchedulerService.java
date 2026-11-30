@@ -41,7 +41,7 @@ public class CuentasVencidasSchedulerService {
     public void actualizarCuentasVencidas() {
         logger.info("Iniciando proceso de actualización de cuentas vencidas...");
 
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = LocalDate.now(java.time.ZoneId.of("America/Mexico_City"));
 
         // Actualizar Cuentas por Cobrar
         int cobrarActualizadas = actualizarCuentasPorCobrarVencidas(hoy);

@@ -106,4 +106,12 @@ public interface EquipoRepository extends JpaRepository<Equipo, Integer> {
                 ORDER BY e.fechaExpiracion ASC
             """)
     List<Equipo> findEquiposProximosAExpirar();
+
+    @Query("""
+        SELECT e.imei, p.nombrePlataforma, e.estatus, e.fechaExpiracion
+        FROM Equipo e
+        LEFT JOIN e.plataforma p
+        WHERE e.imei IS NOT NULL AND e.imei <> ''
+        """)
+    List<Object[]> findImeiPlataformaYEstatus();
 }

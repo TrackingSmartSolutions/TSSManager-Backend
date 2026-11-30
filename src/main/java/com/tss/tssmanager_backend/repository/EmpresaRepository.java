@@ -67,4 +67,18 @@ ORDER BY e.nombre
 
     @Query("SELECT e FROM Empresa e WHERE e.estatus = 'CLIENTE'")
     List<Empresa> findAllClientes();
+
+    @Query("SELECT COUNT(e) FROM Empresa e " +
+            "WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(:nombre)) " +
+            "AND (:excludeId IS NULL OR e.id <> :excludeId)")
+    long countByNombre(@Param("nombre") String nombre, @Param("excludeId") Integer excludeId);
+
+    @Query("SELECT e FROM Empresa e LEFT JOIN FETCH e.propietario LEFT JOIN FETCH e.sector")
+    List<Empresa> findAllWithRelaciones();
+
+    @Query("SELECT e FROM Empresa e LEFT JOIN FETCH e.propietario LEFT JOIN FETCH e.sector " +
+            "WHERE e.fechaCreacion BETWEEN :inicio AND :fin")
+    List<Empresa> findByFechaCreacionBetweenWithRelaciones(@Param("inicio") Instant inicio,
+                                                           @Param("fin") Instant fin);
+
 }

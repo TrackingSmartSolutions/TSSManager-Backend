@@ -46,7 +46,14 @@ public class EquipoService {
     @Autowired
     private SimService simService;
 
+    @Autowired
+    private WhatsGpsService whatsgpsService;
+
+    @Autowired
+    private TracksolidService tracksolidService;
+
     private static final Logger logger = LoggerFactory.getLogger(EquipoService.class);
+
     public Iterable<Equipo> obtenerTodosLosEquipos() {
         return repository.findAllWithSimsOrderedByExpiration();
     }
@@ -150,20 +157,19 @@ public class EquipoService {
         EstatusEquipoEnum estatusAnterior = equipo.getEstatus();
         Integer creditosAnteriores = equipo.getCreditosUsados();
         Sim simAnterior = equipo.getSimReferenciada();
+        Integer clienteIdAnterior = equipo.getClienteId();
+        String clienteDefaultAnterior = equipo.getClienteDefault();
 
         boolean debeRegistrarCargo = false;
         Integer creditosARegistrar = 0;
 
-        // Actualizar campos básicos
         equipo.setImei(equipoDetails.getImei());
         equipo.setNombre(equipoDetails.getNombre());
         equipo.setModeloId(equipoDetails.getModeloId());
         equipo.setClienteId(equipoDetails.getClienteId());
         equipo.setProveedorId(equipoDetails.getProveedorId());
         equipo.setTipo(equipoDetails.getTipo());
-
         equipo.setEstatus(equipoDetails.getEstatus());
-
         equipo.setTipoActivacion(equipoDetails.getTipoActivacion());
         equipo.setPlataforma(equipoDetails.getPlataforma());
         equipo.setSimReferenciada(equipoDetails.getSimReferenciada());
@@ -205,7 +211,6 @@ public class EquipoService {
         } else if (equipo.getEstatus() == EstatusEquipoEnum.INACTIVO) {
             equipo.setFechaActivacion(null);
             equipo.setFechaExpiracion(null);
-        } else if (equipo.getEstatus() == EstatusEquipoEnum.EXPIRADO) {
         }
 
         if (equipo.getClienteDefault() != null) {
@@ -261,7 +266,7 @@ public class EquipoService {
             );
         }
 
-        Plataforma plataformaAnterior = equipo.getPlataforma(); // Ya tenemos el equipo anterior guardado al inicio del método
+        Plataforma plataformaAnterior = equipo.getPlataforma();
 
         boolean cambioPlataforma = plataformaAnterior != null &&
                 equipoActualizado.getPlataforma() != null &&
@@ -273,7 +278,6 @@ public class EquipoService {
         boolean esPlataformaLicenciaNueva = equipoActualizado.getPlataforma() != null &&
                 (equipoActualizado.getPlataforma().getId().equals(5) || equipoActualizado.getPlataforma().getId().equals(6));
 
-        // Si cambió DESDE una plataforma de licencias
         if (cambioPlataforma && esPlataformaLicenciaAnterior && estatusAnterior == EstatusEquipoEnum.ACTIVO) {
             creditoPlataformaService.registrarLiberacionLicencia(
                     plataformaAnterior,
@@ -282,7 +286,6 @@ public class EquipoService {
             );
         }
 
-        // Si cambió HACIA una plataforma de licencias y está activo
         if (esPlataformaLicenciaNueva && equipoActualizado.getEstatus() == EstatusEquipoEnum.ACTIVO) {
             if (cambioPlataforma || estatusAnterior != EstatusEquipoEnum.ACTIVO) {
                 creditoPlataformaService.registrarAsignacionLicencia(
@@ -293,7 +296,6 @@ public class EquipoService {
             }
         }
 
-        // Si se desactivó un equipo con licencia
         if (esPlataformaLicenciaNueva &&
                 estatusAnterior == EstatusEquipoEnum.ACTIVO &&
                 equipoActualizado.getEstatus() == EstatusEquipoEnum.INACTIVO) {
@@ -302,6 +304,22 @@ public class EquipoService {
                     "Liberación de licencia - Equipo desactivado: " + equipoActualizado.getNombre(),
                     equipoActualizado.getId()
             );
+        }
+
+        boolean cambioDueno =
+                !java.util.Objects.equals(clienteIdAnterior, equipoActualizado.getClienteId()) ||
+                        !java.util.Objects.equals(clienteDefaultAnterior, equipoActualizado.getClienteDefault());
+
+        if (cambioDueno && simAnterior != null) {
+            try {
+                simAnterior.setEquipo(equipoActualizado);
+                simService.sincronizarCuentaPorPagarPorEquipo(simAnterior);
+                logger.info("Cuentas por pagar sincronizadas por cambio de dueño del equipo {} (SIM {})",
+                        equipoActualizado.getId(), simAnterior.getNumero());
+            } catch (Exception e) {
+                logger.error("Error al sincronizar cuentas por pagar tras cambio de dueño del equipo {}: {}",
+                        equipoActualizado.getId(), e.getMessage());
+            }
         }
 
         return equipoActualizado;
@@ -420,7 +438,7 @@ public class EquipoService {
     }
 
     @Transactional
-    @CacheEvict(value = {"equipos", "dashboard-stats"}, allEntries = true) // Añadir esta línea
+    @CacheEvict(value = {"equipos", "dashboard-stats"}, allEntries = true)
     public void guardarEstatus(List<Map<String, Object>> estatusList) {
         Timestamp fechaActual = new Timestamp(System.currentTimeMillis());
 
@@ -456,29 +474,19 @@ public class EquipoService {
         try {
             Timestamp fechaUltimoCheck = equiposEstatusRepository.findMaxFechaCheck();
             result.put("fechaUltimoCheck", fechaUltimoCheck);
-            logger.debug("Fecha último check: {}", fechaUltimoCheck);
 
             List<Object[]> dashboardData = repository.findDashboardEstatusData();
-            logger.debug("Datos obtenidos de findDashboardEstatusData: {} filas", dashboardData.size());
 
             List<Map<String, Object>> equiposOffline = procesarEquiposOfflineOptimizado(dashboardData, fechaUltimoCheck);
-            logger.debug("Equipos offline procesados: {} equipos", equiposOffline.size());
 
             result.put("estatusPorCliente", procesarEstatusPorClienteOptimizado(dashboardData));
-            logger.debug("Estatus por cliente procesado");
-
             result.put("equiposPorPlataforma", procesarEquiposPorPlataformaOptimizado(dashboardData));
-            logger.debug("Equipos por plataforma procesado");
-
             result.put("equiposOffline", equiposOffline);
             result.put("equiposPorMotivo", procesarEquiposPorMotivo(equiposOffline));
-            logger.debug("Motivos procesados");
 
             List<Equipo> paraCheck = repository.findEquiposParaCheck();
-            logger.debug("Equipos para check: {} equipos", paraCheck.size());
             result.put("equiposParaCheck", paraCheck);
 
-            logger.info("Dashboard de estatus procesado exitosamente");
             return result;
         } catch (Exception e) {
             logger.error("Error al procesar dashboard de estatus: {}", e.getMessage(), e);
@@ -584,7 +592,6 @@ public class EquipoService {
             equipo.setUsuarioActivacion(obtenerUsuarioActual());
             repository.save(equipo);
 
-            // Registrar cargo en créditos plataforma
             if (creditosUsados != null && creditosUsados > 0 &&
                     (equipo.getPlataforma() != null &&
                             (equipo.getPlataforma().getId().equals(1) || equipo.getPlataforma().getId().equals(2)))) {
@@ -704,16 +711,154 @@ public class EquipoService {
 
     @Transactional(readOnly = true)
     public List<Equipo> obtenerEquiposProximosAExpirar() {
-        logger.info("Obteniendo equipos próximos a expirar dentro de 30 días");
         return repository.findEquiposProximosAExpirar();
     }
 
-    // Método auxiliar para obtener el nombre del usuario logueado
     private String obtenerUsuarioActual() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.isAuthenticated()) {
             return authentication.getName();
         }
         return "SISTEMA";
+    }
+
+    private static class ContextoEquiposApi {
+        final Set<String> imeisExpirados = new HashSet<>();
+        final Map<String, String> plataformaPorImei = new HashMap<>();
+    }
+
+    private String normalizarPlataforma(String nombre) {
+        if (nombre == null) return "";
+        return nombre.toUpperCase().replaceAll("[^A-Z]", "");
+    }
+
+    private ContextoEquiposApi obtenerContextoEquiposApi() {
+        ContextoEquiposApi ctx = new ContextoEquiposApi();
+        LocalDate hoy = LocalDate.now();
+
+        for (Object[] row : repository.findImeiPlataformaYEstatus()) {
+            String imei = row[0] != null ? String.valueOf(row[0]).trim() : null;
+            if (imei == null || imei.isEmpty()) continue;
+
+            String plataforma = normalizarPlataforma((String) row[1]);
+            ctx.plataformaPorImei.put(imei, plataforma);
+
+            boolean expirado = row[2] == EstatusEquipoEnum.EXPIRADO;
+
+            if (!expirado && row[3] instanceof java.util.Date fecha) {
+                LocalDate fechaExp = (fecha instanceof java.sql.Date sqlDate)
+                        ? sqlDate.toLocalDate()
+                        : fecha.toInstant().atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+                expirado = fechaExp.isBefore(hoy);
+            }
+
+            if (expirado) ctx.imeisExpirados.add(imei);
+        }
+
+        return ctx;
+    }
+
+    private int prioridadEstatus(Map<String, String> info) {
+        if (info == null) return -1;
+        if ("ONLINE".equals(info.get("status"))) return 3;
+        String motivo = info.get("motivo");
+        if (motivo != null && !"Sin reporte en plataforma".equals(motivo)) {
+            return 2;
+        }
+        return 1;
+    }
+
+    public Map<String, Map<String, String>> obtenerEstatusDesdeApis() {
+        logger.info("Consultando APIs de GPS y traduciendo motivos detallados (con detección de retraso)...");
+        Map<String, Map<String, String>> resultadosApi = new HashMap<>();
+
+        ContextoEquiposApi ctx = obtenerContextoEquiposApi();
+        Set<String> imeisExpirados = ctx.imeisExpirados;
+        Map<String, String> plataformaPorImei = ctx.plataformaPorImei;
+        int descartadosPorPlataforma = 0;
+
+        logger.info("Equipos con IMEI en BD: {} | expirados: {}",
+                plataformaPorImei.size(), imeisExpirados.size());
+
+        try {
+            List<Map<String, Object>> equiposWG = whatsgpsService.obtenerEstatusEquipos(imeisExpirados);
+            for (Map<String, Object> dataWG : equiposWG) {
+                String imei = dataWG.get("imei") != null ? String.valueOf(dataWG.get("imei")).trim() : null;
+
+                if (imei == null || imei.isEmpty() || !"WHATSGPS".equals(plataformaPorImei.get(imei))) {
+                    descartadosPorPlataforma++;
+                    continue;
+                }
+
+                String motivo = (String) dataWG.get("motivoDetallado");
+                if (motivo == null) {
+                    motivo = "Sin reporte en plataforma";
+                }
+
+                boolean isOnline = motivo.contains("Reportando");
+                boolean retrasado = dataWG.get("retrasado") != null ? (Boolean) dataWG.get("retrasado") : false;
+                String ultimaConexion = (String) dataWG.get("ultimaConexion");
+                String ultimoFix = (String) dataWG.get("ultimoFix");
+                Object desfase = dataWG.get("desfaseMinutos");
+
+                Map<String, String> info = new HashMap<>();
+                info.put("status", isOnline ? "ONLINE" : "OFFLINE");
+                info.put("motivo", motivo);
+                info.put("retrasado", String.valueOf(retrasado));
+                info.put("ultimaConexion", ultimaConexion != null ? ultimaConexion : "N/A");
+                info.put("ultimoFix", ultimoFix != null ? ultimoFix : "N/A");
+                info.put("desfaseMinutos", desfase != null ? String.valueOf(desfase) : "N/A");
+
+                Map<String, String> existente = resultadosApi.get(imei);
+                if (prioridadEstatus(info) > prioridadEstatus(existente)) {
+                    resultadosApi.put(imei, info);
+                }
+            }
+        } catch (Exception e) {
+            logger.error("Error consultando WhatsGPS: " + e.getMessage());
+        }
+
+        try {
+            List<Map<String, Object>> equiposTS = tracksolidService.obtenerEstatusEquipos(imeisExpirados);
+            for (Map<String, Object> dataTS : equiposTS) {
+                String imei = dataTS.get("imei") != null ? String.valueOf(dataTS.get("imei")).trim() : null;
+
+                if (imei == null || imei.isEmpty() || !"TRACKSOLID".equals(plataformaPorImei.get(imei))) {
+                    descartadosPorPlataforma++;
+                    continue;
+                }
+
+                String motivo = (String) dataTS.get("motivoDetallado");
+                if (motivo == null) {
+                    motivo = "Sin reporte en plataforma";
+                }
+
+                boolean isOnline = motivo.contains("Reportando");
+                boolean retrasado = dataTS.get("retrasado") != null ? (Boolean) dataTS.get("retrasado") : false;
+                String ultimaConexion = (String) dataTS.get("ultimaConexion");
+                String ultimoFix = (String) dataTS.get("ultimoFix");
+                Object desfase = dataTS.get("desfaseMinutos");
+
+                Map<String, String> info = new HashMap<>();
+                info.put("status", isOnline ? "ONLINE" : "OFFLINE");
+                info.put("motivo", motivo);
+                info.put("retrasado", String.valueOf(retrasado));
+                info.put("ultimaConexion", ultimaConexion != null ? ultimaConexion : "N/A");
+                info.put("ultimoFix", ultimoFix != null ? ultimoFix : "N/A");
+                info.put("desfaseMinutos", desfase != null ? String.valueOf(desfase) : "N/A");
+
+                Map<String, String> existente = resultadosApi.get(imei);
+                if (prioridadEstatus(info) > prioridadEstatus(existente)) {
+                    resultadosApi.put(imei, info);
+                }
+            }
+        } catch (Exception e) {
+            logger.error("Error consultando Tracksolid: " + e.getMessage());
+        }
+
+        logger.info("IMEIs con estatus válido: {} | descartados por plataforma interna distinta: {}",
+                resultadosApi.size(), descartadosPorPlataforma);
+
+        return resultadosApi;
     }
 }

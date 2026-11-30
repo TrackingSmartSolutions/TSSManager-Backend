@@ -1,4 +1,3 @@
-# --- FASE 1: Construcción (Builder) ---
 # Usamos una imagen que INCLUYE Maven y el JDK
 FROM maven:3-eclipse-temurin-21 AS builder
 
@@ -12,7 +11,6 @@ COPY src ./src
 # Compila la aplicación
 RUN mvn clean install -DskipTests
 
-# --- FASE 2: Ejecución (Final) ---
 # Usamos una imagen JRE (Java Runtime Environment)
 FROM eclipse-temurin:21-jre
 

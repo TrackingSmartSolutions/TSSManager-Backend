@@ -6,6 +6,7 @@ import com.tss.tssmanager_backend.dto.FilaResumenDTO;
 import com.tss.tssmanager_backend.dto.ReporteCuentasPorPagarDTO;
 import com.tss.tssmanager_backend.dto.ReporteCuentasPorPagarDTO.CuentaReporteDTO;
 import com.tss.tssmanager_backend.entity.CuentaPorPagar;
+import com.tss.tssmanager_backend.enums.TarifaSimEnum;
 import com.tss.tssmanager_backend.repository.CuentaPorPagarRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -115,18 +116,22 @@ public class ReporteCuentasPorPagarService {
         return reporte;
     }
 
-    private List<CuentaPorPagar> obtenerCuentasFiltradas(LocalDate fechaInicio, LocalDate fechaFin, String filtroEstatus, String filtroCuenta) {
-        if ("Todas".equals(filtroEstatus)) {
-            return cuentaPorPagarRepository.findByFechaPagoBetween(fechaInicio, fechaFin).stream()
-                    .filter(c -> filtroCuenta == null || filtroCuenta.isEmpty() || (c.getCuenta() != null && c.getCuenta().getNombre().equals(filtroCuenta)))
-                    .collect(Collectors.toList());
-        } else {
-            return cuentaPorPagarRepository.findByFechaPagoBetween(fechaInicio, fechaFin)
-                    .stream()
-                    .filter(cuenta -> filtroEstatus.equals(cuenta.getEstatus()))
-                    .filter(c -> filtroCuenta == null || filtroCuenta.isEmpty() || (c.getCuenta() != null && c.getCuenta().getNombre().equals(filtroCuenta)))
-                    .collect(Collectors.toList());
+    private String getEstatusReal(CuentaPorPagar cuenta, LocalDate hoy) {
+        if ("Pagado".equals(cuenta.getEstatus())) return "Pagado";
+        if ("Vencida".equals(cuenta.getEstatus())) return "Vencida";
+        if (cuenta.getFechaPago() != null && cuenta.getFechaPago().isBefore(hoy)) {
+            return "Vencida";
         }
+        return cuenta.getEstatus();
+    }
+
+    private List<CuentaPorPagar> obtenerCuentasFiltradas(LocalDate fechaInicio, LocalDate fechaFin, String filtroEstatus, String filtroCuenta) {
+        LocalDate hoy = LocalDate.now(ZoneId.of("America/Mexico_City"));
+
+        return cuentaPorPagarRepository.findByFechaPagoBetween(fechaInicio, fechaFin).stream()
+                .filter(c -> "Todas".equals(filtroEstatus) || filtroEstatus.equals(getEstatusReal(c, hoy)))
+                .filter(c -> filtroCuenta == null || filtroCuenta.isEmpty() || (c.getCuenta() != null && c.getCuenta().getNombre().equals(filtroCuenta)))
+                .collect(Collectors.toList());
     }
 
     private CuentaReporteDTO convertirACuentaReporte(CuentaPorPagar cuenta) {
@@ -520,7 +525,7 @@ public class ReporteCuentasPorPagarService {
                                           DateTimeFormatter dateFormatter, Font titleFont, Font headerFont, Font normalFont, Font saldoFont) throws DocumentException {
         if (datos.isEmpty()) return;
 
-        Paragraph title = new Paragraph("Recargas Telcel (Agrupadas)", titleFont);
+        Paragraph title = new Paragraph("Recargas SIMs (Agrupadas)", titleFont);
         title.setSpacingBefore(20);
         title.setSpacingAfter(10);
         document.add(title);
@@ -542,7 +547,7 @@ public class ReporteCuentasPorPagarService {
             groupHeaderTable.setSpacingAfter(5);
 
             PdfPCell cellHeader = new PdfPCell(new Phrase(
-                    String.format("Grupo %d - Línea Principal: %s", grupoId, numeroPrincipal),
+                    encabezadoGrupo(grupoId, numeroPrincipal),
                     FontFactory.getFont(FontFactory.HELVETICA_BOLD, 11, Color.WHITE)
             ));
             cellHeader.setBackgroundColor(ACCENT_BLUE); // Azul un poco más claro para subsecciones
@@ -569,8 +574,13 @@ public class ReporteCuentasPorPagarService {
                 addCompactDataCell(table, c.getCuenta().getNombre(), normalFont, bg, Element.ALIGN_LEFT);
                 addCompactDataCell(table, c.getEstatus(), normalFont, bg, Element.ALIGN_CENTER);
 
-                BigDecimal saldoReal = simService.obtenerSaldoNumerico(c.getSim().getId());
-                addCompactDataCell(table, currencyFormat.format(saldoReal), normalFont, bg, Element.ALIGN_RIGHT);
+                // Las tarifas por datos (Sin límite, M2M, Movistar) no manejan saldo en pesos
+                if (c.getSim().getTarifa() != null && c.getSim().getTarifa().usaDatos()) {
+                    addCompactDataCell(table, "N/A", normalFont, bg, Element.ALIGN_RIGHT);
+                } else {
+                    BigDecimal saldoReal = simService.obtenerSaldoNumerico(c.getSim().getId());
+                    addCompactDataCell(table, currencyFormat.format(saldoReal), normalFont, bg, Element.ALIGN_RIGHT);
+                }
 
                 if (d.usarSaldo) {
                     PdfPCell cellSaldo = new PdfPCell(new Phrase("SALDO ACUMULADO", saldoFont));
@@ -588,6 +598,14 @@ public class ReporteCuentasPorPagarService {
             }
             document.add(table);
         }
+    }
+
+    private String encabezadoGrupo(Integer grupoId, String numeroPrincipal) {
+        return Arrays.stream(TarifaSimEnum.values())
+                .filter(t -> Objects.equals(t.getGrupoFijo(), grupoId))
+                .findFirst()
+                .map(t -> String.format("Grupo %d - %s", grupoId, t.getCompania()))
+                .orElse(String.format("Grupo %d - Línea Principal: %s", grupoId, numeroPrincipal));
     }
 
     public byte[] generarReporteResumidoPDF(LocalDate fechaInicio, LocalDate fechaFin, String filtroEstatus, String filtroCuenta) throws Exception {

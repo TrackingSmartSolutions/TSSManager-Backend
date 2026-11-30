@@ -53,14 +53,23 @@ public class CuentaPorCobrarController {
     private CategoriaTransaccionesRepository categoriaTransaccionesRepository;
 
     @PostMapping("/from-cotizacion/{cotizacionId}")
-    public ResponseEntity<List<CuentaPorCobrarDTO>> crearCuentasPorCobrarFromCotizacion(
+    public ResponseEntity<?> crearCuentasPorCobrarFromCotizacion(
             @PathVariable Integer cotizacionId,
             @RequestParam EsquemaCobroEnum esquema,
-            @RequestParam List<String> conceptosSeleccionados,
             @RequestParam(required = false) Integer numeroPagos,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaInicial) {
-        logger.info("Solicitud para crear cuentas por cobrar desde cotización ID: {} with numeroPagos: {} y fechaInicial: {}", cotizacionId, numeroPagos, fechaInicial);
-        return ResponseEntity.ok(cuentaPorCobrarService.crearCuentasPorCobrarFromCotizacion(cotizacionId, esquema, conceptosSeleccionados, numeroPagos, fechaInicial));
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaInicial,
+            @RequestBody List<String> conceptosSeleccionados) {
+
+        logger.info("Solicitud para crear cuentas por cobrar desde cotización ID: {}, numeroPagos: {}, fechaInicial: {}, conceptos recibidos: {}",
+                cotizacionId, numeroPagos, fechaInicial, conceptosSeleccionados);
+
+        try {
+            return ResponseEntity.ok(cuentaPorCobrarService.crearCuentasPorCobrarFromCotizacion(
+                    cotizacionId, esquema, conceptosSeleccionados, numeroPagos, fechaInicial));
+        } catch (IllegalArgumentException e) {
+            logger.error("Error de validación al crear cuentas por cobrar: {}", e.getMessage());
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
     }
 
     @PutMapping("/{id}")
@@ -188,8 +197,15 @@ public class CuentaPorCobrarController {
 
     @GetMapping("/{id}/check-vinculada")
     public ResponseEntity<Map<String, Boolean>> checkVinculada(@PathVariable Integer id) {
-        boolean vinculada = cuentaPorCobrarService.isVinculada(id);
-        return ResponseEntity.ok(Map.of("vinculada", vinculada));
+        boolean tieneSolicitud   = cuentaPorCobrarService.tieneSolicitudGenerada(id);
+        boolean tieneComprobante = cuentaPorCobrarService.tieneComprobantePago(id);
+
+        Map<String, Boolean> body = new HashMap<>();
+        body.put("vinculada", tieneSolicitud);
+        body.put("tieneSolicitud", tieneSolicitud);
+        body.put("tieneComprobante", tieneComprobante);
+
+        return ResponseEntity.ok(body);
     }
 
     @GetMapping("/{id}/download-comprobante")

@@ -424,4 +424,6 @@ ORDER BY a.fecha_limite ASC, n.fecha_creacion DESC
     List<Trato> findByCorreosSeguimientoActivoTrueAndFaseInWithContacto(
             @Param("fases") List<String> fases
     );
+
+    List<Trato> findByProcesoAutomaticoId(Integer procesoAutomaticoId);
 }

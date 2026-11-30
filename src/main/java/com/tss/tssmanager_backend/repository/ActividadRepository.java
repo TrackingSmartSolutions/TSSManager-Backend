@@ -99,4 +99,7 @@ public interface ActividadRepository extends JpaRepository<Actividad, Integer> {
 
     @Query("SELECT a FROM Actividad a WHERE a.asignadoAId = :userId AND a.fechaLimite = :fecha AND a.estatus = 'ABIERTA'")
     List<Actividad> findConflictingActivities(@Param("userId") Integer userId, @Param("fecha") LocalDate fecha);
+
+    @Query("SELECT t.id, e.nombre FROM Trato t LEFT JOIN Empresa e ON e.id = t.empresaId WHERE t.id IN :tratoIds")
+    List<Object[]> findEmpresaNamesByTratoIds(@Param("tratoIds") List<Integer> tratoIds);
 }

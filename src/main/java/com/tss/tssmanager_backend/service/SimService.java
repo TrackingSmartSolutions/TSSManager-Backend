@@ -50,6 +50,14 @@ public class SimService {
     @Autowired
     private CuentaPorPagarService cuentaPorPagarService;
 
+    private static final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(SimService.class);
+
+    private boolean compararBigDecimal(BigDecimal a, BigDecimal b) {
+        if (a == null && b == null) return false;
+        if (a == null || b == null) return true;
+        return a.compareTo(b) != 0;
+    }
+
     @Transactional
     public Sim guardarSim(Sim sim) {
 
@@ -64,40 +72,52 @@ public class SimService {
             sim.setContrasena(null);
             sim.setPrincipal(PrincipalSimEnum.NO);
         } else {
-            // Para SIMs de TSS
             if (sim.getId() != null) {
-                // Es una actualización - obtener SIM existente
-                if (sim.getTarifa() == TarifaSimEnum.M2M_GLOBAL_15) {
-                    sim.setGrupo(0);
-                    sim.setPrincipal(PrincipalSimEnum.NO);
-                } else {
-                    Sim simExistente = simRepository.findById(sim.getId())
-                            .orElseThrow(() -> new EntityNotFoundException("SIM no encontrada."));
+                Sim simExistente = simRepository.findById(sim.getId())
+                        .orElseThrow(() -> new EntityNotFoundException("SIM no encontrada."));
 
+                TarifaSimEnum tarifaNueva = sim.getTarifa();
+                boolean saleDeGrupoFijo = simExistente.getTarifa().tieneGrupoFijo()
+                        && !tarifaNueva.tieneGrupoFijo();
+
+                if (tarifaNueva.tieneGrupoFijo()) {
+                    sim.setGrupo(tarifaNueva.getGrupoFijo());
+                    sim.setPrincipal(PrincipalSimEnum.NO);
+
+                } else if (saleDeGrupoFijo) {
+                    if (sim.getPrincipal() == PrincipalSimEnum.SI) {
+                        sim.setGrupo(generarNuevoGrupo());
+                    } else {
+                        Integer grupoDestino = sim.getGrupo();
+                        if (grupoDestino == null || TarifaSimEnum.gruposReservados().contains(grupoDestino)) {
+                            throw new IllegalStateException(
+                                    "Al cambiar desde la tarifa " + simExistente.getTarifa().getEtiqueta() +
+                                            " debe seleccionar un grupo destino válido o marcar la SIM como principal.");
+                        }
+                        validarEspacioEnGrupo(grupoDestino, sim.getId());
+                        sim.setGrupo(grupoDestino);
+                    }
+
+                } else {
                     // Si cambia de NO principal a SI principal, generar nuevo grupo
                     if (simExistente.getPrincipal() == PrincipalSimEnum.NO &&
                             sim.getPrincipal() == PrincipalSimEnum.SI) {
                         sim.setGrupo(generarNuevoGrupo());
                     }
-                    // Si cambia de SI principal a NO principal, debe especificar grupo
                     else if (simExistente.getPrincipal() == PrincipalSimEnum.SI &&
                             sim.getPrincipal() == PrincipalSimEnum.NO) {
                         if (sim.getGrupo() == null) {
                             throw new IllegalStateException("Debe especificar un grupo para SIM no principal.");
                         }
-                        // Validar que el grupo seleccionado tenga espacio para SIMs no principales
                         Long nonPrincipalCount = simRepository.countNonPrincipalesByGrupoExcluding(sim.getGrupo(), sim.getId());
                         if (nonPrincipalCount >= 5) {
                             throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 5 SIMs no principales.");
                         }
                     }
-                    // Si sigue siendo principal, mantener su grupo actual
                     else if (sim.getPrincipal() == PrincipalSimEnum.SI) {
                         sim.setGrupo(simExistente.getGrupo());
                     }
-                    // Si sigue siendo no principal, validar el grupo
                     else if (sim.getPrincipal() == PrincipalSimEnum.NO && sim.getGrupo() != null) {
-                        // Validar que el grupo tenga espacio (excluyendo la SIM actual)
                         Long nonPrincipalCount = simRepository.countNonPrincipalesByGrupoExcluding(sim.getGrupo(), sim.getId());
                         if (nonPrincipalCount >= 5) {
                             throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 5 SIMs no principales.");
@@ -105,9 +125,9 @@ public class SimService {
                     }
                 }
             } else {
-                // Lógica especial para SIMs M2M Global 15
-                if (sim.getTarifa() == TarifaSimEnum.M2M_GLOBAL_15) {
-                    sim.setGrupo(0);
+                // Tarifas con grupo fijo: M2M (grupo 0) y Movistar (grupo 98)
+                if (sim.getTarifa().tieneGrupoFijo()) {
+                    sim.setGrupo(sim.getTarifa().getGrupoFijo());
                     sim.setPrincipal(PrincipalSimEnum.NO);
                 } else if (sim.getPrincipal() == PrincipalSimEnum.SI) {
                     sim.setGrupo(generarNuevoGrupo());
@@ -135,7 +155,7 @@ public class SimService {
                 sim.setVigencia(Date.valueOf(LocalDate.now()));
             }
             if (sim.getRecarga() == null) {
-                sim.setRecarga(new BigDecimal("50.00"));
+                sim.setRecarga(sim.getTarifa().getRecargaDefault());
             }
             if (sim.getContrasena() == null || sim.getContrasena().trim().isEmpty()) {
                 sim.setContrasena("tss2025");
@@ -145,6 +165,7 @@ public class SimService {
         Integer equipoAnteriorId = null;
         BigDecimal recargaAnterior = null;
         Date vigenciaAnterior = null;
+        TarifaSimEnum tarifaAnterior = null;
 
         if (!esSimNueva && sim.getId() != null) {
             Sim simAnterior = simRepository.findById(sim.getId()).orElse(null);
@@ -152,6 +173,7 @@ public class SimService {
                 equipoAnteriorId = simAnterior.getEquipo() != null ? simAnterior.getEquipo().getId() : null;
                 recargaAnterior = simAnterior.getRecarga();
                 vigenciaAnterior = simAnterior.getVigencia();
+                tarifaAnterior = simAnterior.getTarifa();
             }
         }
 
@@ -199,9 +221,7 @@ public class SimService {
 
         if (savedSim.getResponsable() == ResponsableSimEnum.TSS && esSimNueva) {
             try {
-                System.out.println("Iniciando proceso de creación de transacción automática para SIM nueva: " + savedSim.getNumero());
                 crearTransaccionAutomatica(savedSim);
-                System.out.println("Proceso de transacción automática completado para SIM: " + savedSim.getNumero());
             } catch (Exception e) {
                 System.err.println("Error al crear transacción automática para SIM " + savedSim.getNumero() + ": " + e.getMessage());
                 e.printStackTrace();
@@ -216,14 +236,15 @@ public class SimService {
 
                 // Comparar con los valores anteriores capturados ANTES de guardar
                 boolean cambioEquipo = !Objects.equals(equipoAnteriorId, equipoNuevoId);
-                boolean cambioRecarga = !Objects.equals(recargaAnterior, recargaNueva);
+                boolean cambioRecarga = compararBigDecimal(recargaAnterior, recargaNueva);
                 boolean cambioVigencia = !Objects.equals(vigenciaAnterior, vigenciaNueva);
+                boolean cambioTarifa = tarifaAnterior != null && tarifaAnterior != savedSim.getTarifa();
 
-                if (cambioEquipo || cambioRecarga || cambioVigencia) {
-                    System.out.println("Detectados cambios - Equipo: " + cambioEquipo +
-                            " (anterior ID: " + equipoAnteriorId + ", nuevo ID: " + equipoNuevoId +
-                            "), Recarga: " + cambioRecarga + ", Vigencia: " + cambioVigencia);
+                if (cambioTarifa) {
+                    actualizarCategoriaPorCambioTarifa(savedSim);
+                }
 
+                if (cambioEquipo || cambioRecarga || cambioVigencia || cambioTarifa) {
                     // Verificar si se desvinculó el equipo
                     if (cambioEquipo && equipoAnteriorId != null && equipoNuevoId == null) {
                         System.out.println("SIM desvinculada de equipo - Se actualizarán cuentas por pagar a cuenta BN");
@@ -234,8 +255,9 @@ public class SimService {
                     System.out.println("No se detectaron cambios relevantes para actualizar cuentas por pagar");
                 }
             } catch (Exception e) {
-                System.err.println("Error al actualizar cuentas por pagar para SIM " + savedSim.getNumero() + ": " + e.getMessage());
-                e.printStackTrace();
+                logger.error("FALLO al sincronizar cuentas por pagar de la SIM {} (id {}). " +
+                                "La SIM se guardó pero sus cuentas por pagar pueden requerir revisión manual.",
+                        savedSim.getNumero(), savedSim.getId(), e);
             }
         }
         limpiarCacheSims();
@@ -249,20 +271,16 @@ public class SimService {
     }
 
     private void crearTransaccionAutomatica(Sim sim) {
-        System.out.println("=== INICIO crearTransaccionAutomatica para SIM: " + sim.getNumero() + " ===");
-
         try {
             // Determinar la descripción de la categoría según la tarifa
             String nombreCuenta = "AG";
             if (sim.getEquipo() != null) {
-                System.out.println("SIM tiene equipo vinculado: " + sim.getEquipo().getImei());
                 // Primero verificar si tiene clienteId
                 if (sim.getEquipo().getClienteId() != null) {
                     try {
                         Optional<Empresa> empresaOpt = empresaRepository.findById(sim.getEquipo().getClienteId());
                         if (empresaOpt.isPresent()) {
                             nombreCuenta = empresaOpt.get().getNombre();
-                            System.out.println("Cuenta determinada por clienteId: " + nombreCuenta);
                         }
                     } catch (Exception e) {
                         System.err.println("Error obteniendo empresa por clienteId: " + e.getMessage());
@@ -272,41 +290,27 @@ public class SimService {
                 // Si no tiene clienteId pero sí clienteDefault, usar el clienteDefault
                 else if (sim.getEquipo().getClienteDefault() != null) {
                     nombreCuenta = sim.getEquipo().getClienteDefault();
-                    System.out.println("Cuenta determinada por clienteDefault: " + nombreCuenta);
                 }
             } else {
                 System.out.println("SIM sin equipo vinculado, usando cuenta por defecto: AG");
             }
 
-            String descripcionCategoria;
-            if (sim.getTarifa() == TarifaSimEnum.M2M_GLOBAL_15) {
-                descripcionCategoria = "M2M";
-            } else {
-                descripcionCategoria = "TELCEL";
-            }
-            System.out.println("Categoría determinada: " + descripcionCategoria);
-
+            // TELCEL, M2M o MOVISTAR según la tarifa
+            String descripcionCategoria = sim.getTarifa().getCategoria();
             Optional<CategoriaTransacciones> categoriaOpt = categoriaRepository.findByDescripcionIgnoreCase(descripcionCategoria);
             CategoriaTransacciones categoria;
 
             if (categoriaOpt.isPresent()) {
                 categoria = categoriaOpt.get();
-                System.out.println("Categoría encontrada: " + categoria.getId());
             } else {
-                System.out.println("Creando nueva categoría: " + descripcionCategoria);
                 categoria = new CategoriaTransacciones();
                 categoria.setTipo(com.tss.tssmanager_backend.enums.TipoTransaccionEnum.GASTO);
                 categoria.setDescripcion(descripcionCategoria);
                 categoria = categoriaRepository.save(categoria);
-                System.out.println("Nueva categoría creada con ID: " + categoria.getId());
             }
 
             CuentasTransacciones cuentaTransaccion = buscarOCrearCuentaConCategoria(nombreCuenta, categoria);
-            System.out.println("Cuenta de transacción obtenida: " + cuentaTransaccion.getId() + " - " + cuentaTransaccion.getNombre());
-
-            BigDecimal monto = sim.getRecarga() != null ? sim.getRecarga() : new BigDecimal("50.00");
-            System.out.println("Monto de la transacción: " + monto);
-
+            BigDecimal monto = sim.getRecarga() != null ? sim.getRecarga() : sim.getTarifa().getRecargaDefault();
             // Obtener fecha de pago basada en la vigencia de la SIM
             LocalDate fechaPago;
             if (sim.getVigencia() != null) {
@@ -314,11 +318,9 @@ public class SimService {
             } else {
                 fechaPago = LocalDate.now().plusDays(30);
             }
-            System.out.println("Fecha de pago calculada: " + fechaPago);
-
             // Crear la transacción
             Transaccion transaccion = new Transaccion();
-            transaccion.setFecha(LocalDate.now());
+            transaccion.setFecha(LocalDate.now(java.time.ZoneId.of("America/Mexico_City")));
             transaccion.setTipo(com.tss.tssmanager_backend.enums.TipoTransaccionEnum.GASTO);
             transaccion.setCategoria(categoria);
             transaccion.setCuenta(cuentaTransaccion);
@@ -326,20 +328,15 @@ public class SimService {
             transaccion.setNumeroPagos(1);
             transaccion.setFechaPago(fechaPago);
             transaccion.setMonto(monto);
-            transaccion.setFormaPago("01");
+            transaccion.setFormaPago("28");
             transaccion.setNotas("Transacción automática para SIM");
 
-            System.out.println("Llamando a transaccionService.agregarTransaccion...");
             transaccionService.agregarTransaccion(transaccion);
-            System.out.println("Transacción creada exitosamente con ID: " + transaccion.getId());
-
             // Pausa pequeña para asegurar que la transacción se haya guardado completamente
             Thread.sleep(100);
 
             // Buscar las cuentas por pagar creadas
             List<CuentaPorPagar> cuentasCreadas = cuentaPorPagarRepository.findByTransaccionId(transaccion.getId());
-            System.out.println("Cuentas por pagar encontradas: " + cuentasCreadas.size());
-
             if (cuentasCreadas.isEmpty()) {
                 System.err.println("ALERTA: No se encontraron cuentas por pagar para la transacción " + transaccion.getId());
                 throw new RuntimeException("No se generaron cuentas por pagar para la transacción");
@@ -347,14 +344,9 @@ public class SimService {
 
             // Asociar cada cuenta por pagar a la SIM
             for (CuentaPorPagar cuenta : cuentasCreadas) {
-                System.out.println("Asociando cuenta por pagar " + cuenta.getId() + " a SIM " + sim.getNumero());
                 cuenta.setSim(sim);
                 cuentaPorPagarRepository.save(cuenta);
-                System.out.println("Cuenta por pagar " + cuenta.getId() + " asociada exitosamente");
             }
-
-            System.out.println("SIM " + sim.getNumero() + " asociada exitosamente a " + cuentasCreadas.size() + " cuentas por pagar");
-            System.out.println("=== FIN crearTransaccionAutomatica para SIM: " + sim.getNumero() + " ===");
 
         } catch (Exception e) {
             System.err.println("=== ERROR en crearTransaccionAutomatica para SIM: " + sim.getNumero() + " ===");
@@ -370,12 +362,10 @@ public class SimService {
         List<CuentasTransacciones> cuentasExistentes = cuentaRepository.findByNombreAndCategoria_Id(nombreCuenta, categoria.getId());
 
         if (!cuentasExistentes.isEmpty()) {
-            System.out.println("Cuenta encontrada con categoría correcta: " + nombreCuenta + " - " + categoria.getDescripcion());
             return cuentasExistentes.get(0);
         }
 
         // Si no existe, crear nueva cuenta con la categoría correcta
-        System.out.println("Creando nueva cuenta: " + nombreCuenta + " - " + categoria.getDescripcion());
         CuentasTransacciones nuevaCuenta = new CuentasTransacciones();
         nuevaCuenta.setNombre(nombreCuenta);
         nuevaCuenta.setCategoria(categoria);
@@ -386,29 +376,46 @@ public class SimService {
     private void actualizarCuentasPorPagarExistentes(Sim sim) {
         List<CuentaPorPagar> cuentasExistentes = cuentaPorPagarRepository.findBySimId(sim.getId());
 
+        String nuevoNombreCuenta;
+        if (sim.getEquipo() != null) {
+            nuevoNombreCuenta = determinarNombreCuenta(sim.getEquipo());
+        } else {
+            nuevoNombreCuenta = "BN";
+        }
+
+        Set<Integer> transaccionesProcesadas = new HashSet<>();
         for (CuentaPorPagar cuenta : cuentasExistentes) {
-            // Solo actualizar cuentas Pendientes o En proceso
+            Transaccion transaccion = cuenta.getTransaccion();
+            if (transaccion == null || transaccion.getId() == null) continue;
+            if (!transaccionesProcesadas.add(transaccion.getId())) continue;
+
+            String nombreTx = transaccion.getCuenta() != null ? transaccion.getCuenta().getNombre() : "";
+            if (!nuevoNombreCuenta.equals(nombreTx)) {
+                CuentasTransacciones nuevaCuenta = buscarOCrearCuentaConCategoria(
+                        nuevoNombreCuenta, transaccion.getCategoria());
+                transaccion.setCuenta(nuevaCuenta);
+                transaccionRepository.save(transaccion);
+            }
+        }
+
+        for (CuentaPorPagar cuenta : cuentasExistentes) {
             if ("Pagado".equals(cuenta.getEstatus())) {
-                System.out.println("Cuenta " + cuenta.getId() + " ya está pagada, se omite");
                 continue;
             }
 
-            System.out.println("Actualizando cuenta " + cuenta.getId() + " con estatus: " + cuenta.getEstatus());
-
-            // Actualizar el monto si cambió la recarga
             if (sim.getRecarga() != null) {
                 BigDecimal montoAnterior = cuenta.getMonto();
-                if (!sim.getRecarga().equals(montoAnterior)) {
-                    System.out.println("Cambiando monto de " + montoAnterior + " a " + sim.getRecarga());
+                if (montoAnterior == null || sim.getRecarga().compareTo(montoAnterior) != 0) {
+                    Transaccion transaccion = cuenta.getTransaccion();
+                    transaccion.setMonto(sim.getRecarga());
+                    transaccionRepository.save(transaccion);
 
-                    // Recalcular saldo pendiente
                     BigDecimal montoPagado = cuenta.getMontoPagado() != null ? cuenta.getMontoPagado() : BigDecimal.ZERO;
                     BigDecimal nuevoSaldo = sim.getRecarga().subtract(montoPagado);
 
                     cuenta.setMonto(sim.getRecarga());
                     cuenta.setSaldoPendiente(nuevoSaldo);
 
-                    // Actualizar estatus basado en el nuevo saldo
                     if (nuevoSaldo.compareTo(BigDecimal.ZERO) <= 0) {
                         cuenta.setEstatus("Pagado");
                     } else if (montoPagado.compareTo(BigDecimal.ZERO) > 0) {
@@ -417,50 +424,64 @@ public class SimService {
                 }
             }
 
-            // Actualizar fecha de vencimiento si cambió la vigencia
             if (sim.getVigencia() != null) {
                 LocalDate fechaAnterior = cuenta.getFechaPago();
                 LocalDate nuevaFecha = sim.getVigencia().toLocalDate();
                 if (!nuevaFecha.equals(fechaAnterior)) {
-                    System.out.println("Cambiando fecha de pago de " + fechaAnterior + " a " + nuevaFecha);
                     cuenta.setFechaPago(nuevaFecha);
                 }
             }
 
-            // Actualizar cuenta y folio si cambió el equipo o se desvinculó
-            String nuevoNombreCuenta;
-            if (sim.getEquipo() != null) {
-                nuevoNombreCuenta = determinarNombreCuenta(sim.getEquipo());
-                System.out.println("SIM vinculada a equipo, cuenta determinada: " + nuevoNombreCuenta);
-            } else {
-                // Si la SIM ya no tiene equipo asignado, usar cuenta BN
-                nuevoNombreCuenta = "BN";
-                System.out.println("SIM desvinculada de equipo, asignando a cuenta BN");
-            }
-
             String nombreCuentaActual = cuenta.getCuenta() != null ? cuenta.getCuenta().getNombre() : "";
-
             if (!nuevoNombreCuenta.equals(nombreCuentaActual)) {
-                System.out.println("Cambiando cuenta de " + nombreCuentaActual + " a " + nuevoNombreCuenta);
-
                 CuentasTransacciones nuevaCuenta = buscarOCrearCuentaConCategoria(
-                        nuevoNombreCuenta,
-                        cuenta.getTransaccion().getCategoria()
-                );
-
-                cuenta.getTransaccion().setCuenta(nuevaCuenta);
-                transaccionRepository.save(cuenta.getTransaccion());
-
+                        nuevoNombreCuenta, cuenta.getTransaccion().getCategoria());
                 cuenta.setCuenta(nuevaCuenta);
 
                 String nuevoFolio = nuevoNombreCuenta + "-" + String.format("%02d", cuenta.getNumeroPago());
                 cuenta.setFolio(nuevoFolio);
-
-                System.out.println("Nuevo folio: " + nuevoFolio);
             }
 
             cuentaPorPagarRepository.save(cuenta);
-            System.out.println("Cuenta " + cuenta.getId() + " guardada exitosamente");
+        }
+    }
+
+    private void actualizarCategoriaPorCambioTarifa(Sim sim) {
+        String descripcionCategoria = sim.getTarifa().getCategoria();
+
+        CategoriaTransacciones categoria = categoriaRepository
+                .findByDescripcionIgnoreCase(descripcionCategoria)
+                .orElseGet(() -> {
+                    CategoriaTransacciones nueva = new CategoriaTransacciones();
+                    nueva.setTipo(com.tss.tssmanager_backend.enums.TipoTransaccionEnum.GASTO);
+                    nueva.setDescripcion(descripcionCategoria);
+                    return categoriaRepository.save(nueva);
+                });
+
+        // Solo cuentas NO pagadas (Pendiente / En proceso)
+        List<CuentaPorPagar> cuentas = cuentaPorPagarRepository.findCuentasPendientesPorSim(sim.getId());
+        if (cuentas.isEmpty()) {
+            return;
+        }
+
+        String nombreCuenta = (sim.getEquipo() != null)
+                ? determinarNombreCuenta(sim.getEquipo())
+                : "BN";
+
+        CuentasTransacciones cuentaDestino = buscarOCrearCuentaConCategoria(nombreCuenta, categoria);
+
+        Set<Integer> transaccionesProcesadas = new HashSet<>();
+        for (CuentaPorPagar cpp : cuentas) {
+            Transaccion tx = cpp.getTransaccion();
+            if (tx != null && tx.getId() != null && transaccionesProcesadas.add(tx.getId())) {
+                tx.setCategoria(categoria);
+                tx.setCuenta(cuentaDestino);
+                transaccionRepository.save(tx);
+            }
+
+            cpp.setCuenta(cuentaDestino);
+            cpp.setFolio(nombreCuenta + "-" + String.format("%02d", cpp.getNumeroPago()));
+            cuentaPorPagarRepository.save(cpp);
         }
     }
 
@@ -472,7 +493,6 @@ public class SimService {
                 Optional<Empresa> empresaOpt = empresaRepository.findById(equipo.getClienteId());
                 if (empresaOpt.isPresent()) {
                     nombreCuenta = empresaOpt.get().getNombre();
-                    System.out.println("Cuenta determinada por clienteId: " + nombreCuenta);
                 }
             } catch (Exception e) {
                 System.err.println("Error obteniendo empresa por clienteId: " + e.getMessage());
@@ -481,7 +501,6 @@ public class SimService {
         }
         else if (equipo.getClienteDefault() != null) {
             nombreCuenta = equipo.getClienteDefault();
-            System.out.println("Cuenta determinada por clienteDefault: " + nombreCuenta);
         }
 
         return nombreCuenta;
@@ -514,10 +533,9 @@ public class SimService {
             HistorialSaldosSim ultimoSaldo = obtenerUltimoSaldo(simId);
             if (ultimoSaldo == null) return "Sin registros";
 
-            if (tarifa == TarifaSimEnum.POR_SEGUNDO && ultimoSaldo.getSaldoActual() != null) {
+            if (tarifa.usaSaldo() && ultimoSaldo.getSaldoActual() != null) {
                 return "$" + ultimoSaldo.getSaldoActual().toString();
-            } else if ((tarifa == TarifaSimEnum.SIN_LIMITE || tarifa == TarifaSimEnum.M2M_GLOBAL_15)
-                    && ultimoSaldo.getDatos() != null) {
+            } else if (tarifa.usaDatos() && ultimoSaldo.getDatos() != null) {
                 return ultimoSaldo.getDatos().intValue() + " MB";
             }
             return "N/A";
@@ -570,14 +588,12 @@ public class SimService {
         }
         try {
             cuentaPorPagarService.eliminarCuentasPendientesPorSim(id);
-            System.out.println("Cuentas por pagar pendientes eliminadas para SIM: " + sim.getNumero());
         } catch (Exception e) {
             System.err.println("Error al eliminar cuentas por pagar para SIM " + sim.getNumero() + ": " + e.getMessage());
         }
         historialSaldosSimRepository.deleteBySimNumero(sim.getNumero());
         simRepository.delete(sim);
 
-        System.out.println("SIM eliminada exitosamente: " + sim.getNumero());
     }
 
     @Cacheable(value = "simsDisponibles", unless = "#result.isEmpty()")
@@ -602,8 +618,8 @@ public class SimService {
                 .orElseThrow(() -> new EntityNotFoundException("SIM no encontrada."));
         HistorialSaldosSim historial = new HistorialSaldosSim();
         historial.setSim(sim);
-        historial.setSaldoActual(sim.getTarifa() == TarifaSimEnum.POR_SEGUNDO ? saldoActual : null);
-        historial.setDatos((sim.getTarifa() == TarifaSimEnum.SIN_LIMITE || sim.getTarifa() == TarifaSimEnum.M2M_GLOBAL_15) ? datos : null);
+        historial.setSaldoActual(sim.getTarifa().usaSaldo() ? saldoActual : null);
+        historial.setDatos(sim.getTarifa().usaDatos() ? datos : null);
         historial.setFecha(fecha != null ? fecha : Date.valueOf(LocalDate.now()));
         historialSaldosSimRepository.save(historial);
     }
@@ -622,8 +638,28 @@ public class SimService {
     }
 
     private Integer generarNuevoGrupo() {
-        Integer maxGroup = simRepository.findMaxGrupoExcludingClientes();
-        return (maxGroup != null ? maxGroup : 0) + 1;
+        // Nunca genera un grupo reservado (0 = M2M, 98 = Movistar, 99 = Clientes)
+        Set<Integer> reservados = TarifaSimEnum.gruposReservados();
+        Integer max = simRepository.findMaxGrupoExcluyendo(reservados);
+        int siguiente = (max != null && max > 0 ? max : 0) + 1;
+        while (reservados.contains(siguiente)) {
+            siguiente++;
+        }
+        return siguiente;
+    }
+
+    private void validarEspacioEnGrupo(Integer grupo, Integer simIdExcluida) {
+        Long principales = simRepository.countPrincipalesByGrupo(grupo);
+        Long noPrincipales = (simIdExcluida != null)
+                ? simRepository.countNonPrincipalesByGrupoExcluding(grupo, simIdExcluida)
+                : simRepository.countNonPrincipalesByGrupo(grupo);
+
+        if (noPrincipales >= 5) {
+            throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 5 SIMs no principales.");
+        }
+        if (principales + noPrincipales >= 6) {
+            throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 6 SIMs.");
+        }
     }
 
     private SimDTO convertToDTO(Sim sim) {
@@ -681,7 +717,7 @@ public class SimService {
         public List<Integer> obtenerGruposDisponiblesOptimizado() {
             return simRepository.findAllGroupsOptimized().stream()
                     .filter(group -> {
-                        if (group == 0) return false;
+                        if (TarifaSimEnum.gruposReservados().contains(group)) return false;
 
                         Long principalCount = simRepository.countPrincipalesByGrupoNative(group);
                         Long nonPrincipalCount = simRepository.countNonPrincipalesByGrupoNative(group);
@@ -720,10 +756,9 @@ public class SimService {
                 if (!historial.isEmpty()) {
                     HistorialSaldosSim ultimoRegistro = historial.get(0);
                     if (ultimoRegistro != null) {
-                        if (sim.getTarifa() == TarifaSimEnum.POR_SEGUNDO && ultimoRegistro.getSaldoActual() != null) {
+                        if (sim.getTarifa().usaSaldo() && ultimoRegistro.getSaldoActual() != null) {
                             ultimosSaldos.put(simId, "$" + ultimoRegistro.getSaldoActual().toString());
-                        } else if ((sim.getTarifa() == TarifaSimEnum.SIN_LIMITE || sim.getTarifa() == TarifaSimEnum.M2M_GLOBAL_15)
-                                && ultimoRegistro.getDatos() != null) {
+                        } else if (sim.getTarifa().usaDatos() && ultimoRegistro.getDatos() != null) {
                             int datosEnteros = ultimoRegistro.getDatos().intValue();
                             ultimosSaldos.put(simId, datosEnteros + " MB");
                         } else {
@@ -793,16 +828,12 @@ public class SimService {
 
     @Transactional
     public void actualizarRecargaPorCambioEstatusEquipo(Integer simId, BigDecimal nuevaRecarga) {
-        System.out.println("Actualizando recarga de SIM " + simId + " a " + nuevaRecarga);
-
         Sim sim = simRepository.findById(simId)
                 .orElseThrow(() -> new EntityNotFoundException("SIM no encontrada"));
 
         BigDecimal recargaAnterior = sim.getRecarga();
         sim.setRecarga(nuevaRecarga);
         simRepository.save(sim);
-
-        System.out.println("Recarga actualizada de " + recargaAnterior + " a " + nuevaRecarga);
 
         List<CuentaPorPagar> cuentasPendientes = cuentaPorPagarRepository.findCuentasPendientesPorSim(simId);
 
@@ -820,7 +851,132 @@ public class SimService {
             }
 
             cuentaPorPagarRepository.save(cuenta);
-            System.out.println("Cuenta " + cuenta.getId() + " actualizada: Monto=" + nuevaRecarga + ", Saldo=" + nuevoSaldo);
         }
+    }
+
+    @Transactional
+    public void sincronizarCuentaPorPagarPorEquipo(Sim sim) {
+        if (sim == null || sim.getId() == null) {
+            return;
+        }
+        if (sim.getResponsable() != ResponsableSimEnum.TSS) {
+            return;
+        }
+
+        List<CuentaPorPagar> cuentas = cuentaPorPagarRepository.findBySimId(sim.getId());
+        if (cuentas.isEmpty()) {
+            return;
+        }
+
+        String nombreCuentaCorrecto;
+        if (sim.getEquipo() != null) {
+            nombreCuentaCorrecto = determinarNombreCuenta(sim.getEquipo());
+        } else {
+            nombreCuentaCorrecto = "BN";
+        }
+
+        Set<Integer> transaccionesProcesadas = new HashSet<>();
+        for (CuentaPorPagar cuenta : cuentas) {
+            Transaccion transaccion = cuenta.getTransaccion();
+            if (transaccion == null || transaccion.getId() == null) continue;
+            if (!transaccionesProcesadas.add(transaccion.getId())) continue;
+
+            String nombreTx = transaccion.getCuenta() != null ? transaccion.getCuenta().getNombre() : "";
+            if (!nombreCuentaCorrecto.equals(nombreTx)) {
+                CuentasTransacciones nuevaCuenta = buscarOCrearCuentaConCategoria(
+                        nombreCuentaCorrecto, transaccion.getCategoria());
+                transaccion.setCuenta(nuevaCuenta);
+                transaccionRepository.save(transaccion);
+            }
+        }
+
+        for (CuentaPorPagar cuenta : cuentas) {
+            if ("Pagado".equals(cuenta.getEstatus())) {
+                continue;
+            }
+            String nombreActual = cuenta.getCuenta() != null ? cuenta.getCuenta().getNombre() : "";
+            if (!nombreCuentaCorrecto.equals(nombreActual)) {
+                CuentasTransacciones nuevaCuenta = buscarOCrearCuentaConCategoria(
+                        nombreCuentaCorrecto, cuenta.getTransaccion().getCategoria());
+                cuenta.setCuenta(nuevaCuenta);
+
+                String nuevoFolio = nombreCuentaCorrecto + "-"
+                        + String.format("%02d", cuenta.getNumeroPago());
+                cuenta.setFolio(nuevoFolio);
+
+                cuentaPorPagarRepository.save(cuenta);
+            }
+        }
+    }
+
+    @Transactional
+    public CuentasTransacciones resolverCuentaParaSim(Sim sim, CategoriaTransacciones categoria) {
+        String nombreCuenta;
+        if (sim != null && sim.getEquipo() != null) {
+            nombreCuenta = determinarNombreCuenta(sim.getEquipo());
+        } else {
+            nombreCuenta = "BN";
+        }
+        return buscarOCrearCuentaConCategoria(nombreCuenta, categoria);
+    }
+
+    @Transactional
+    public Map<String, Object> repararTodasLasCuentasPorPagarPorEquipo() {
+        List<Sim> sims = simRepository.findAll();
+        int procesadas = 0;
+        int corregidas = 0;
+
+        for (Sim sim : sims) {
+            if (sim.getResponsable() != ResponsableSimEnum.TSS) continue;
+            List<CuentaPorPagar> cuentas = cuentaPorPagarRepository.findBySimId(sim.getId());
+            if (cuentas.isEmpty()) continue;
+
+            procesadas++;
+            try {
+                sincronizarCuentaPorPagarPorEquipo(sim);
+                corregidas++;
+            } catch (Exception e) {
+                System.err.println("Error reparando SIM " + sim.getNumero() + ": " + e.getMessage());
+            }
+        }
+
+        Map<String, Object> resultado = new HashMap<>();
+        resultado.put("simsProcesadas", procesadas);
+        resultado.put("simsCorregidas", corregidas);
+        return resultado;
+    }
+
+    @Transactional
+    public Map<String, Object> repararCuentaPorPagarPorNumeroSim(String numeroSim) {
+        Map<String, Object> resultado = new HashMap<>();
+
+        Sim sim = simRepository.findByNumeroOptimized(numeroSim)
+                .orElse(null);
+
+        if (sim == null) {
+            resultado.put("error", "No se encontró ninguna SIM con el número: " + numeroSim);
+            return resultado;
+        }
+
+        if (sim.getResponsable() != ResponsableSimEnum.TSS) {
+            resultado.put("error", "La SIM " + numeroSim + " no es de TSS, no genera cuentas por pagar");
+            return resultado;
+        }
+
+        List<CuentaPorPagar> cuentasAntes = cuentaPorPagarRepository.findBySimId(sim.getId());
+        resultado.put("numeroSim", numeroSim);
+        resultado.put("simId", sim.getId());
+        resultado.put("equipoActual", sim.getEquipo() != null ? sim.getEquipo().getNombre() : "SIN EQUIPO");
+        resultado.put("cuentaCorrecta", sim.getEquipo() != null ? determinarNombreCuenta(sim.getEquipo()) : "BN");
+        resultado.put("cuentasEncontradas", cuentasAntes.size());
+
+        try {
+            sincronizarCuentaPorPagarPorEquipo(sim);
+            resultado.put("estado", "OK - Cuentas sincronizadas");
+        } catch (Exception e) {
+            resultado.put("estado", "ERROR: " + e.getMessage());
+        }
+
+        return resultado;
     }
 }

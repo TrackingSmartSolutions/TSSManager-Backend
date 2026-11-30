@@ -5,6 +5,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+import java.util.Optional;
+
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -43,9 +47,11 @@ public interface CuentaPorPagarRepository extends JpaRepository<CuentaPorPagar, 
         """)
     List<CuentaPorPagar> findAllWithRelationsFiltered(@Param("estatus") String estatus);
 
-    @Modifying
-    @Query("DELETE FROM CuentaPorPagar c WHERE c.sim.id = :simId AND c.estatus = 'Pendiente'")
-    void deleteBySimIdAndEstatusPendiente(@Param("simId") Integer simId);
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM CuentaPorPagar c WHERE c.sim.id = :simId " +
+            "AND c.estatus IN ('Pendiente', 'Vencida') " +
+            "AND COALESCE(c.montoPagado, 0) = 0")
+    int deleteBySimIdSinPagos(@Param("simId") Integer simId);
 
     @Modifying
     @Query("UPDATE CuentaPorPagar c SET c.monto = :nuevoMonto, c.saldoPendiente = :nuevoMonto - COALESCE(c.montoPagado, 0) WHERE c.sim.id = :simId AND c.estatus IN ('Pendiente', 'En proceso')")
@@ -53,4 +59,12 @@ public interface CuentaPorPagarRepository extends JpaRepository<CuentaPorPagar, 
 
     @Query("SELECT c FROM CuentaPorPagar c WHERE c.sim.id = :simId AND c.estatus IN ('Pendiente', 'En proceso')")
     List<CuentaPorPagar> findCuentasPendientesPorSim(@Param("simId") Integer simId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM CuentaPorPagar c WHERE c.id = :id")
+    Optional<CuentaPorPagar> findByIdForUpdate(@Param("id") Integer id);
+
+    @Query("SELECT COUNT(c) FROM CuentaPorPagar c " +
+            "WHERE c.sim.id = :simId AND c.estatus <> 'Pagado'")
+    long countCuentasAbiertasPorSim(@Param("simId") Integer simId);
 }

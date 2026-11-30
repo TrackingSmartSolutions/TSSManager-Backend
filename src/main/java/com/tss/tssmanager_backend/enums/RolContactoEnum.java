@@ -8,5 +8,6 @@ public enum RolContactoEnum {
     VENTAS,
     FINANZAS,
     ASISTENTE,
-    MARKETING
+    MARKETING,
+    COMPRAS
 }

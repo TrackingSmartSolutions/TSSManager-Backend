@@ -3,6 +3,7 @@ package com.tss.tssmanager_backend.controller;
 import com.tss.tssmanager_backend.dto.*;
 import com.tss.tssmanager_backend.service.AdministradorDatosService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -20,6 +21,7 @@ import java.util.List;
 public class AdministradorDatosController {
 
     private final AdministradorDatosService administradorDatosService;
+    private final com.tss.tssmanager_backend.service.ValidacionDatosService validacionDatosService;
 
 
     @GetMapping("/descargar-plantilla/{tipoDatos}")
@@ -147,6 +149,24 @@ public class AdministradorDatosController {
             return ResponseEntity.ok(historial);
         } catch (Exception e) {
             return ResponseEntity.badRequest().build();
+        }
+    }
+
+    @GetMapping("/reporte-validacion-sims-cxp")
+    public ResponseEntity<byte[]> reporteValidacionSimsCxP() {
+        try {
+            byte[] excel = validacionDatosService.generarReporteExcel();
+            String nombre = "validacion_sims_cxp_" +
+                    java.time.LocalDate.now() + ".xlsx";
+            return ResponseEntity.ok()
+                    .contentType(MediaType.parseMediaType(
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "attachment; filename=\"" + nombre + "\"")
+                    .body(excel);
+        } catch (Exception e) {
+            e.printStackTrace();
+            return ResponseEntity.internalServerError().build();
         }
     }
 

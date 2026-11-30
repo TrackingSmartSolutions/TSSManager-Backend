@@ -4,8 +4,10 @@ import com.tss.tssmanager_backend.dto.ProcesoAutomaticoDTO;
 import com.tss.tssmanager_backend.entity.PlantillaCorreo;
 import com.tss.tssmanager_backend.entity.ProcesoAutomatico;
 import com.tss.tssmanager_backend.entity.ProcesoPaso;
+import com.tss.tssmanager_backend.entity.Trato;
 import com.tss.tssmanager_backend.repository.PlantillaCorreoRepository;
 import com.tss.tssmanager_backend.repository.ProcesoAutomaticoRepository;
+import com.tss.tssmanager_backend.repository.TratoRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,8 +21,12 @@ public class ProcesoAutomaticoService {
 
     @Autowired
     private ProcesoAutomaticoRepository repository;
+
     @Autowired
     private PlantillaCorreoRepository plantillaRepository;
+
+    @Autowired
+    private TratoRepository tratoRepository;
 
     @Transactional(readOnly = true)
     public List<ProcesoAutomaticoDTO> obtenerTodos() {
@@ -92,6 +98,20 @@ public class ProcesoAutomaticoService {
 
     @Transactional
     public void eliminar(Integer id) {
+        List<Trato> tratosVinculados = tratoRepository.findByProcesoAutomaticoId(id);
+
+        if (!tratosVinculados.isEmpty()) {
+            String listaTratos = tratosVinculados.stream()
+                    .map(Trato::getNombre)
+                    .map(nombre -> "<li>" + nombre + "</li>")
+                    .collect(Collectors.joining());
+
+            String mensajeError = "No se puede eliminar porque está vinculado a los siguientes tratos:<br><ul style='text-align: left;'>"
+                    + listaTratos + "</ul>Desvincúlalos primero para continuar.";
+
+            throw new IllegalStateException(mensajeError);
+        }
+
         repository.deleteById(id);
     }
 

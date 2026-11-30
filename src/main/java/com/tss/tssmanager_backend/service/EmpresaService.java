@@ -23,7 +23,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -658,6 +662,14 @@ public class EmpresaService {
             logger.error("Validación fallida: Nombre es obligatorio para empresa");
             throw new IllegalArgumentException("Nombre es obligatorio");
         }
+
+        String nombre = empresa.getNombre().trim();
+        long repetidas = empresaRepository.countByNombre(nombre, empresa.getId());
+        if (repetidas > 0) {
+            logger.warn("Intento de registrar empresa duplicada: {}", nombre);
+            throw new IllegalArgumentException(
+                    "Ya existe una empresa registrada con el nombre \"" + nombre + "\".");
+        }
     }
 
     private String getUsuarioLogueadoName() {
@@ -720,35 +732,82 @@ public class EmpresaService {
     }
 
     private void validarDuplicados(Integer empresaId, ContactoDTO dto, Integer excludeId) {
-        List<String> listaCorreos = dto.getCorreos() != null
-                ? dto.getCorreos().stream()
-                .map(c -> c.getCorreo() != null ? c.getCorreo().trim() : "")
+
+        String nombre = dto.getNombre() != null ? dto.getNombre().trim() : "";
+        if (!nombre.isEmpty()
+                && contactoRepository.countByNombreEnEmpresa(empresaId, nombre, excludeId) > 0) {
+            throw new IllegalArgumentException(
+                    "Ya existe un contacto con el nombre \"" + nombre + "\" en esta empresa.");
+        }
+
+        List<String> correosRaw = dto.getCorreos() == null
+                ? new ArrayList<String>()
+                : dto.getCorreos().stream()
+                .map(CorreoDTO::getCorreo)
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toLowerCase())
                 .filter(s -> !s.isEmpty())
-                .collect(Collectors.toList())
-                : List.of();
+                .collect(Collectors.toList());
 
-        List<String> listaTelefonos = dto.getTelefonos() != null
-                ? dto.getTelefonos().stream()
-                .map(t -> t.getTelefono() != null ? t.getTelefono().trim() : "")
+        Set<String> correos = new LinkedHashSet<>(correosRaw);
+        if (correos.size() < correosRaw.size()) {
+            throw new IllegalArgumentException(
+                    "El contacto tiene correos repetidos entre sí. Elimina los duplicados.");
+        }
+
+        if (!correos.isEmpty()) {
+            List<Contacto> conflictos =
+                    contactoRepository.findByCorreosIn(new ArrayList<>(correos), excludeId);
+            if (!conflictos.isEmpty()) {
+                Contacto c = conflictos.get(0);
+                String correoDuplicado = c.getCorreos().stream()
+                        .map(cor -> cor.getCorreo().trim().toLowerCase())
+                        .filter(correos::contains)
+                        .findFirst()
+                        .orElse("");
+                throw new IllegalArgumentException(
+                        "El correo \"" + correoDuplicado + "\" ya está registrado en el contacto \""
+                                + c.getNombre() + "\" de la empresa \"" + c.getEmpresa().getNombre() + "\".");
+            }
+        }
+
+        List<String> telefonosRaw = dto.getTelefonos() == null
+                ? new ArrayList<String>()
+                : dto.getTelefonos().stream()
+                .map(TelefonoDTO::getTelefono)
+                .filter(Objects::nonNull)
+                .map(String::trim)
                 .filter(s -> !s.isEmpty())
-                .collect(Collectors.toList())
-                : List.of();
+                .collect(Collectors.toList());
 
-        if (listaCorreos.isEmpty()) listaCorreos.add("###IGNORAR###");
-        if (listaTelefonos.isEmpty()) listaTelefonos.add("###IGNORAR###");
+        Set<String> numeros = new LinkedHashSet<>(telefonosRaw);
+        if (numeros.size() < telefonosRaw.size()) {
+            throw new IllegalArgumentException(
+                    "El contacto tiene teléfonos repetidos entre sí. Elimina los duplicados.");
+        }
 
-        String nombreValidar = dto.getNombre() != null ? dto.getNombre().trim() : "";
+        String celular = dto.getCelular() != null ? dto.getCelular().trim() : "";
+        if (!celular.isEmpty()) {
+            numeros.add(celular);
+        }
 
-        Long duplicados = contactoRepository.countDuplicados(
-                empresaId,
-                nombreValidar,
-                listaCorreos,
-                listaTelefonos,
-                excludeId
-        );
-
-        if (duplicados > 0) {
-            throw new IllegalArgumentException("Ya existe un contacto registrado en esta empresa con el mismo Nombre, Correo o Teléfono.");
+        if (!numeros.isEmpty()) {
+            List<Contacto> conflictos =
+                    contactoRepository.findByNumerosIn(new ArrayList<>(numeros), excludeId);
+            if (!conflictos.isEmpty()) {
+                Contacto c = conflictos.get(0);
+                String numeroDuplicado = c.getTelefonos().stream()
+                        .map(tel -> tel.getTelefono().trim())
+                        .filter(numeros::contains)
+                        .findFirst()
+                        .orElseGet(() -> {
+                            String cel = c.getCelular() != null ? c.getCelular().trim() : "";
+                            return numeros.contains(cel) ? cel : "";
+                        });
+                throw new IllegalArgumentException(
+                        "El número \"" + numeroDuplicado + "\" ya está registrado (como teléfono o celular) en el contacto \""
+                                + c.getNombre() + "\" de la empresa \"" + c.getEmpresa().getNombre() + "\".");
+            }
         }
     }
 

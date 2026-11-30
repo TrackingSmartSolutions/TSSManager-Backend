@@ -34,23 +34,28 @@ public class EmpresaController {
     private EmpresaRepository empresaRepository;
 
     @PostMapping
-    public ResponseEntity<EmpresaDTO> agregarEmpresa(@RequestBody EmpresaDTO empresaDTO) {
+    public ResponseEntity<?> agregarEmpresa(@RequestBody EmpresaDTO empresaDTO) {
         try {
             logger.debug("Solicitud para agregar empresa: {}", empresaDTO);
             Empresa empresa = convertToEntity(empresaDTO);
-            EmpresaDTO nuevaEmpresaDTO = empresaService.agregarEmpresaConContactos(empresa, null); // Pasamos null para contactos
+            EmpresaDTO nuevaEmpresaDTO = empresaService.agregarEmpresaConContactos(empresa, null);
             return ResponseEntity.ok(nuevaEmpresaDTO);
-        } catch (IllegalArgumentException | SecurityException e) {
-            logger.error("Error al agregar empresa: {}", e.getMessage(), e);
-            return ResponseEntity.badRequest().body(null);
+        } catch (IllegalArgumentException e) {
+            logger.warn("Error de validación al agregar empresa: {}", e.getMessage());
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (SecurityException e) {
+            logger.error("Usuario no autenticado: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("message", "Usuario no autenticado."));
         } catch (Exception e) {
             logger.error("Error interno al agregar empresa: {}", e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Ocurrió un error interno en el servidor."));
         }
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<EmpresaDTO> editarEmpresa(@PathVariable Integer id, @RequestBody EmpresaDTO empresaDTO) {
+    public ResponseEntity<?> editarEmpresa(@PathVariable Integer id, @RequestBody EmpresaDTO empresaDTO) {
         try {
             logger.debug("Solicitud para editar empresa con ID: {}", id);
             Empresa empresa = convertToEntity(empresaDTO);
@@ -60,11 +65,12 @@ public class EmpresaController {
             logger.error("Empresa no encontrada con ID: {}", id, e);
             return ResponseEntity.notFound().build();
         } catch (IllegalArgumentException e) {
-            logger.error("Error al editar empresa: {}", e.getMessage(), e);
-            return ResponseEntity.badRequest().body(null);
+            logger.warn("Error de validación al editar empresa: {}", e.getMessage());
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         } catch (Exception e) {
             logger.error("Error interno al editar empresa: {}", e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(null);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Ocurrió un error interno en el servidor."));
         }
     }
 
