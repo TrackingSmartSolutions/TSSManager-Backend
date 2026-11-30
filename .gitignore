@@ -2,3 +2,7 @@ target/
 
 ### Copias de seguridad y exportaciones locales ###
 storage/
+
+### Archivos locales del editor/asistente ###
+.claude/
+CLAUDE.md
