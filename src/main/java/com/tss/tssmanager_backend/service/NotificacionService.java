@@ -327,7 +327,7 @@ public class NotificacionService {
         if (!cuentasConsolidadasHoy.isEmpty()) {
             cuentasConsolidadasHoy.forEach(cuenta -> {
                 String mensaje = String.format("Cuenta por pagar %s: %s, Cuenta: %s, Fecha: %s",
-                        "Vencida".equals(cuenta.getEstatus()) ? "VENCIDA" : "vence hoy",
+                        etiquetaRecordatorioPagar(cuenta),
                         cuenta.getFolio(), cuenta.getCuenta().getNombre(), cuenta.getFechaPago());
 
                 notificarAdministradores("CUENTA_PAGAR", mensaje);
@@ -557,7 +557,7 @@ public class NotificacionService {
             String cuentaNombre = cuenta.getCuenta() != null ? cuenta.getCuenta().getNombre() : "Sin cuenta";
             String simNumero = cuenta.getSim() != null ? cuenta.getSim().getNumero() : "N/A";
 
-            String estatusDisplay = cuenta.getEstatus();
+            String estatusDisplay = estatusRealPagar(cuenta);
 
             listadoCuentas.append(String.format(
                     "<tr><td>%s</td><td>%s</td><td>%s</td><td>$%s</td><td style=\"font-weight: bold; color: %s;\">%s</td></tr>",
@@ -1714,6 +1714,32 @@ public class NotificacionService {
 
     private String formatearEstatusPagar(String estatus) {
         return estatus;
+    }
+
+    // TSS-007: una cuenta con abono es "En proceso" aunque haya pasado su fecha.
+    private String estatusRealPagar(CuentaPorPagar cuenta) {
+        String estatus = cuenta.getEstatus();
+        if ("Pagado".equals(estatus)) return "Pagado";
+        if ("En proceso".equals(estatus)
+                || (cuenta.getMontoPagado() != null && cuenta.getMontoPagado().compareTo(BigDecimal.ZERO) > 0)) {
+            return "En proceso";
+        }
+        if ("Vencida".equals(estatus)
+                || (cuenta.getFechaPago() != null && cuenta.getFechaPago().isBefore(LocalDate.now(ZONE_ID)))) {
+            return "Vencida";
+        }
+        return estatus;
+    }
+
+    private String etiquetaRecordatorioPagar(CuentaPorPagar cuenta) {
+        switch (estatusRealPagar(cuenta)) {
+            case "En proceso":
+                return "EN PROCESO";
+            case "Vencida":
+                return "VENCIDA";
+            default:
+                return "vence hoy";
+        }
     }
 
     private String obtenerColorEstatusPagar(String estatus) {
