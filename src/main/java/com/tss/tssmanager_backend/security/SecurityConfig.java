@@ -71,6 +71,8 @@ public class SecurityConfig {
         config.addAllowedMethod("DELETE");
         config.addAllowedMethod("PATCH");
         config.addAllowedMethod("OPTIONS");
+        // Permite que el frontend (otro dominio) lea el nombre del archivo en las descargas
+        config.addExposedHeader("Content-Disposition");
         source.registerCorsConfiguration("/**", config);
         return source;
     }
