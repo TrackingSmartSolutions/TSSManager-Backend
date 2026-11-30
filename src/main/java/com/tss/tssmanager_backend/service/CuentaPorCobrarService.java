@@ -55,6 +55,9 @@ public class CuentaPorCobrarService {
     @Autowired
     private CotizacionService cotizacionService;
 
+    @Autowired
+    private CalculadoraImpuestosService calculadoraImpuestosService;
+
     @Transactional
     public List<CuentaPorCobrarDTO> crearCuentasPorCobrarFromCotizacion(Integer cotizacionId, EsquemaCobroEnum esquema, List<String> conceptosSeleccionados, Integer numeroPagos, LocalDate fechaInicial) {
         logger.info("Creando cuentas por cobrar desde cotización ID: {} con esquema: {} y numeroPagos: {}", cotizacionId, esquema, numeroPagos);
@@ -305,6 +308,27 @@ public class CuentaPorCobrarService {
         return convertToDTO(saved);
     }
 
+    /**
+     * TSS-006: recalcula subtotal, IVA, total e importe en letra de una solicitud vinculada a la CxC con la
+     * calculadora única. Si el emisor no tiene régimen, no la toca y deja un aviso. Quien llama ya descartó las timbradas.
+     * @return true si se recalculó
+     */
+    private boolean recalcularMontosSolicitud(SolicitudFacturaNota solicitud, BigDecimal subtotal) {
+        CalculadoraImpuestosService.Desglose desglose;
+        try {
+            desglose = calculadoraImpuestosService.calcular(subtotal, solicitud.getTipo(),
+                    solicitud.getEmisor(), solicitud.getCliente());
+        } catch (IllegalStateException e) {
+            logger.warn("Solicitud {} no se recalculó: {}", solicitud.getIdentificador(), e.getMessage());
+            return false;
+        }
+        solicitud.setSubtotal(desglose.subtotal());
+        solicitud.setIva(desglose.iva());
+        solicitud.setTotal(desglose.total());
+        solicitud.setImporteLetra(cotizacionService.convertToLetter(desglose.total()));
+        return true;
+    }
+
     private void actualizarSolicitudesVinculadas(CuentaPorCobrar cuenta) {
         if (cuenta.getSolicitudesFacturasNotas() == null || cuenta.getSolicitudesFacturasNotas().isEmpty()) {
             return;
@@ -318,42 +342,19 @@ public class CuentaPorCobrarService {
 
         for (SolicitudFacturaNota solicitud : cuenta.getSolicitudesFacturasNotas()) {
 
-            solicitud.setSubtotal(subtotal);
-            solicitud.setConceptosSeleccionados(nuevosConceptosTexto);
-
-            BigDecimal iva = BigDecimal.ZERO;
-            BigDecimal isrEstatal = BigDecimal.ZERO;
-            BigDecimal isrFederal = BigDecimal.ZERO;
-
-            if (solicitud.getTipo() == TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA
-                    && solicitud.getCliente() != null) {
-
-                iva = subtotal.multiply(new BigDecimal("0.16"));
-
-                String regimen = solicitud.getCliente().getRegimenFiscal();
-                if ("601".equals(regimen) || "627".equals(regimen)) {
-                    String domicilioFiscal = solicitud.getCliente().getDomicilioFiscal() != null
-                            ? solicitud.getCliente().getDomicilioFiscal().toLowerCase()
-                            : "";
-                    boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
-                    boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d{4}\\b.*");
-
-                    isrFederal = subtotal.multiply(new BigDecimal("0.0125"));
-                    if (cpMatch || hasGuanajuato) {
-                        isrEstatal = subtotal.multiply(new BigDecimal("0.02"));
-                    }
-                }
+            // TSS-006: una solicitud timbrada no se modifica (ni conceptos ni montos)
+            if (calculadoraImpuestosService.estaTimbrada(solicitud)) {
+                logger.info("Solicitud {} timbrada: no se actualiza", solicitud.getIdentificador());
+                continue;
             }
-
-            BigDecimal total = subtotal.add(iva).subtract(isrEstatal).subtract(isrFederal);
-
-            solicitud.setIva(iva);
-            solicitud.setTotal(total);
-            solicitud.setImporteLetra(cotizacionService.convertToLetter(total));
+            solicitud.setConceptosSeleccionados(nuevosConceptosTexto);
+            if (!recalcularMontosSolicitud(solicitud, subtotal)) {
+                continue;
+            }
             solicitud.setFechaModificacion(java.time.LocalDateTime.now());
 
             logger.info("Solicitud ID {} ({}) actualizada. Subtotal: {}, IVA: {}, Total: {}",
-                    solicitud.getId(), solicitud.getTipo(), subtotal, iva, total);
+                    solicitud.getId(), solicitud.getTipo(), solicitud.getSubtotal(), solicitud.getIva(), solicitud.getTotal());
         }
 
         solicitudFacturaNotaRepository.saveAll(cuenta.getSolicitudesFacturasNotas());
@@ -779,40 +780,18 @@ public class CuentaPorCobrarService {
                 || cuenta.getSolicitudesFacturasNotas().isEmpty()) return;
 
         for (SolicitudFacturaNota solicitud : cuenta.getSolicitudesFacturasNotas()) {
+            // TSS-006: calculadora única; las timbradas no se tocan
+            if (calculadoraImpuestosService.estaTimbrada(solicitud)) {
+                logger.info("Solicitud {} timbrada: no se actualiza", solicitud.getIdentificador());
+                continue;
+            }
+            if (!recalcularMontosSolicitud(solicitud, cuenta.getCantidadCobrar())) {
+                continue;
+            }
             solicitud.setFechaModificacion(java.time.LocalDateTime.now());
 
-            BigDecimal subtotal = cuenta.getCantidadCobrar();
-            solicitud.setSubtotal(subtotal);
-
-            BigDecimal iva = BigDecimal.ZERO;
-            BigDecimal isrEstatal = BigDecimal.ZERO;
-            BigDecimal isrFederal = BigDecimal.ZERO;
-
-            if (solicitud.getTipo() == com.tss.tssmanager_backend.enums.TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA
-                    && solicitud.getCliente() != null) {
-
-                iva = subtotal.multiply(new BigDecimal("0.16"));
-
-                String regimen = solicitud.getCliente().getRegimenFiscal();
-                if ("601".equals(regimen) || "627".equals(regimen)) {
-                    String domicilio = solicitud.getCliente().getDomicilioFiscal().toLowerCase();
-                    boolean esGuanajuato = domicilio.contains("gto") || domicilio.contains("guanajuato");
-                    boolean cpMatch = domicilio.matches(".*\\b(36|37|38)\\d{4}\\b.*");
-
-                    isrFederal = subtotal.multiply(new BigDecimal("0.0125"));
-                    if (cpMatch || esGuanajuato) {
-                        isrEstatal = subtotal.multiply(new BigDecimal("0.02"));
-                    }
-                }
-            }
-
-            BigDecimal total = subtotal.add(iva).subtract(isrEstatal).subtract(isrFederal);
-            solicitud.setIva(iva);
-            solicitud.setTotal(total);
-            solicitud.setImporteLetra(cotizacionService.convertToLetter(total));
-
             logger.info("Solicitud ID {} actualizada por reversión de pago en cuenta ID {}. Nuevo total: {}",
-                    solicitud.getId(), cuenta.getId(), total);
+                    solicitud.getId(), cuenta.getId(), solicitud.getTotal());
         }
 
         solicitudFacturaNotaRepository.saveAll(cuenta.getSolicitudesFacturasNotas());

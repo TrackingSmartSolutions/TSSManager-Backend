@@ -69,6 +69,9 @@ public class SolicitudFacturaNotaService {
     private CotizacionService cotizacionService;
 
     @Autowired
+    private CalculadoraImpuestosService calculadoraImpuestosService;
+
+    @Autowired
     private EmpresaRepository empresaRepository;
 
     @Autowired
@@ -173,6 +176,9 @@ public class SolicitudFacturaNotaService {
     @Transactional
     public Emisor crearEmisor(Emisor emisor, MultipartFile constanciaRegimen) throws Exception {
         logger.info("Creando nuevo emisor: {}", emisor.getNombre());
+        // TSS-006: régimen obligatorio y consistente con el RFC (antes de subir la constancia)
+        CalculadoraImpuestosService.validarRegimenEmisor(emisor.getRegimenFiscal(), emisor.getRfc());
+        emisor.setRegimenFiscal(emisor.getRegimenFiscal().trim());
         if (constanciaRegimen != null && !constanciaRegimen.isEmpty()) {
             Cloudinary cloudinary = cloudinaryConfig.cloudinary();
 
@@ -195,6 +201,9 @@ public class SolicitudFacturaNotaService {
         existingEmisor.setDireccion(emisor.getDireccion());
         existingEmisor.setRfc(emisor.getRfc());
         existingEmisor.setTelefono(emisor.getTelefono());
+        // TSS-006: régimen obligatorio y consistente con el RFC (antes de subir la constancia)
+        CalculadoraImpuestosService.validarRegimenEmisor(emisor.getRegimenFiscal(), emisor.getRfc());
+        existingEmisor.setRegimenFiscal(emisor.getRegimenFiscal().trim());
         if (constanciaRegimen != null && !constanciaRegimen.isEmpty()) {
             Cloudinary cloudinary = cloudinaryConfig.cloudinary();
             Map uploadResult = cloudinary.uploader().upload(constanciaRegimen.getBytes(), Map.of("resource_type", "raw"));
@@ -250,38 +259,14 @@ public class SolicitudFacturaNotaService {
         solicitud.setFechaEmision(Date.valueOf(DateUtils.nowInMexico().toLocalDate()));
         solicitud.setFechaModificacion(LocalDateTime.now());
 
-        BigDecimal subtotal = cuenta.getCantidadCobrar();
+        // TSS-006: impuestos con la calculadora única (régimen del emisor)
+        CalculadoraImpuestosService.Desglose desglose = calculadoraImpuestosService.calcular(
+                cuenta.getCantidadCobrar(), solicitud.getTipo(), emisor, solicitud.getCliente());
 
-        BigDecimal iva = BigDecimal.ZERO;
-        BigDecimal isrEstatal = BigDecimal.ZERO;
-        BigDecimal isrFederal = BigDecimal.ZERO;
-
-        if (solicitud.getTipo() == TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA) {
-
-            iva = subtotal.multiply(new BigDecimal("0.16"));
-
-            if (solicitud.getCliente().getRegimenFiscal().equals("601") ||
-                    solicitud.getCliente().getRegimenFiscal().equals("627")) {
-
-                String domicilioFiscal = solicitud.getCliente().getDomicilioFiscal().toLowerCase();
-                boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
-                boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d+\\b.*");
-
-                if (cpMatch || hasGuanajuato) {
-                    isrEstatal = subtotal.multiply(new BigDecimal("0.02"));
-                    isrFederal = subtotal.multiply(new BigDecimal("0.0125"));
-                } else {
-                    isrFederal = subtotal.multiply(new BigDecimal("0.0125"));
-                }
-            }
-        }
-
-        BigDecimal total = subtotal.add(iva).subtract(isrEstatal).subtract(isrFederal);
-
-        solicitud.setSubtotal(subtotal);
-        solicitud.setIva(iva);
-        solicitud.setTotal(total);
-        solicitud.setImporteLetra(cotizacionService.convertToLetter(total));
+        solicitud.setSubtotal(desglose.subtotal());
+        solicitud.setIva(desglose.iva());
+        solicitud.setTotal(desglose.total());
+        solicitud.setImporteLetra(cotizacionService.convertToLetter(desglose.total()));
 
         SolicitudFacturaNota savedSolicitud = solicitudRepository.save(solicitud);
         entityManager.flush();
@@ -328,36 +313,19 @@ public class SolicitudFacturaNotaService {
                     .orElseThrow(() -> new ResourceNotFoundException("Cuenta por cobrar no encontrada"));
             existingSolicitud.setCuentaPorCobrar(cuenta);
 
-            BigDecimal subtotal = cuenta.getCantidadCobrar();
-            BigDecimal iva = BigDecimal.ZERO;
-            BigDecimal isrEstatal = BigDecimal.ZERO;
-            BigDecimal isrFederal = BigDecimal.ZERO;
+            // TSS-006: una solicitud timbrada conserva sus montos; si no, se recalcula con la calculadora
+            if (calculadoraImpuestosService.estaTimbrada(existingSolicitud)) {
+                logger.info("Solicitud {} timbrada: no se recalculan sus montos", existingSolicitud.getIdentificador());
+            } else {
+                CalculadoraImpuestosService.Desglose desglose = calculadoraImpuestosService.calcular(
+                        cuenta.getCantidadCobrar(), existingSolicitud.getTipo(),
+                        existingSolicitud.getEmisor(), existingSolicitud.getCliente());
 
-            if (existingSolicitud.getTipo() == TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA) {
-
-                iva = subtotal.multiply(new BigDecimal("0.16"));
-
-                if (existingSolicitud.getCliente().getRegimenFiscal().equals("601") ||
-                        existingSolicitud.getCliente().getRegimenFiscal().equals("627")) {
-
-                    String domicilioFiscal = existingSolicitud.getCliente().getDomicilioFiscal().toLowerCase();
-                    boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
-                    boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d+\\b.*");
-
-                    isrFederal = subtotal.multiply(new BigDecimal("0.0125"));
-
-                    if (cpMatch || hasGuanajuato) {
-                        isrEstatal = subtotal.multiply(new BigDecimal("0.02"));
-                    }
-                }
+                existingSolicitud.setSubtotal(desglose.subtotal());
+                existingSolicitud.setIva(desglose.iva());
+                existingSolicitud.setTotal(desglose.total());
+                existingSolicitud.setImporteLetra(cotizacionService.convertToLetter(desglose.total()));
             }
-
-            BigDecimal total = subtotal.add(iva).subtract(isrEstatal).subtract(isrFederal);
-
-            existingSolicitud.setSubtotal(subtotal);
-            existingSolicitud.setIva(iva);
-            existingSolicitud.setTotal(total);
-            existingSolicitud.setImporteLetra(cotizacionService.convertToLetter(total));
 
             if (solicitud.getCotizacion() != null && solicitud.getCotizacion().getId() != null) {
                 existingSolicitud.setCotizacion(cotizacionRepository.findById(solicitud.getCotizacion().getId())
@@ -816,38 +784,9 @@ public class SolicitudFacturaNotaService {
             addTotalRow(rightTable, "IVA (16%):", formatCurrency(solicitud.getIva()),
                     normalFont, boldFont, Color.WHITE);
 
-            // Aplicar retenciones si el régimen es 601 o 627
-            if (solicitud.getTipo() == TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA &&
-                    (solicitud.getCliente().getRegimenFiscal().equals("601") ||
-                            solicitud.getCliente().getRegimenFiscal().equals("627"))) {
-
-                String domicilioFiscal = solicitud.getCliente().getDomicilioFiscal().toLowerCase();
-                boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
-                boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d+\\b.*");
-
-                if (cpMatch || hasGuanajuato) {
-                    BigDecimal isrEstatal = solicitud.getSubtotal().multiply(new BigDecimal("0.02"));
-                    BigDecimal isrFederal = solicitud.getSubtotal().multiply(new BigDecimal("0.0125"));
-
-                    if (isrFederal.compareTo(BigDecimal.ZERO) > 0) {
-                        addTotalRow(rightTable, "ISR Federal (1.25%):", formatCurrency(isrFederal),
-                                normalFont, boldFont, Color.WHITE);
-                    }
-
-                    if (isrEstatal.compareTo(BigDecimal.ZERO) > 0) {
-                        addTotalRow(rightTable, "ISR Estatal (2%):", formatCurrency(isrEstatal),
-                                normalFont, boldFont, Color.WHITE);
-                    }
-                } else if (!cpMatch && !hasGuanajuato) {
-                    BigDecimal isrFederal = solicitud.getSubtotal().multiply(new BigDecimal("0.0125"));
-
-                    if (isrFederal.compareTo(BigDecimal.ZERO) > 0) {
-                        addTotalRow(rightTable, "ISR Federal (1.25%):", formatCurrency(isrFederal),
-                                normalFont, boldFont, Color.WHITE);
-                    }
-                }
-            }
-
+            // TSS-006: retenciones con la calculadora. Si no cuadran con el total guardado (solicitudes
+            // calculadas con la regla anterior o con otros datos), se imprime una sola línea con la diferencia.
+            agregarRetencionesPdf(rightTable, solicitud, normalFont, boldFont);
 
             PdfPCell separatorCell = new PdfPCell();
             separatorCell.setColspan(2);
@@ -872,6 +811,45 @@ public class SolicitudFacturaNotaService {
         totalsTable.addCell(rightCell);
 
         document.add(totalsTable);
+    }
+
+    /**
+     * TSS-006: imprime las retenciones de la solicitud. El PDF siempre cuadra con el total guardado:
+     * si el desglose de la calculadora no coincide (p. ej. solicitudes anteriores a TSS-006), imprime una sola
+     * línea "Retenciones" con la diferencia subtotal + IVA − total.
+     */
+    private void agregarRetencionesPdf(PdfPTable rightTable, SolicitudFacturaNota solicitud,
+                                       Font normalFont, Font boldFont) {
+        BigDecimal subtotal = solicitud.getSubtotal() != null ? solicitud.getSubtotal() : BigDecimal.ZERO;
+        BigDecimal iva = solicitud.getIva() != null ? solicitud.getIva() : BigDecimal.ZERO;
+        BigDecimal total = solicitud.getTotal() != null ? solicitud.getTotal() : BigDecimal.ZERO;
+        BigDecimal retencionesGuardadas = subtotal.add(iva).subtract(total).setScale(2, java.math.RoundingMode.HALF_UP);
+
+        CalculadoraImpuestosService.Desglose desglose = null;
+        try {
+            desglose = calculadoraImpuestosService.calcular(subtotal, solicitud.getTipo(),
+                    solicitud.getEmisor(), solicitud.getCliente());
+        } catch (IllegalStateException e) {
+            logger.warn("PDF de la solicitud {}: {}", solicitud.getIdentificador(), e.getMessage());
+        }
+
+        boolean cuadra = desglose != null
+                && desglose.iva().compareTo(iva) == 0
+                && desglose.total().compareTo(total) == 0;
+
+        if (cuadra) {
+            if (desglose.isrRetenido().compareTo(BigDecimal.ZERO) > 0) {
+                addTotalRow(rightTable, "ISR Federal (1.25%):", formatCurrency(desglose.isrRetenido()),
+                        normalFont, boldFont, Color.WHITE);
+            }
+            if (desglose.impuestoEstatal().compareTo(BigDecimal.ZERO) > 0) {
+                addTotalRow(rightTable, "ISR Estatal (2%):", formatCurrency(desglose.impuestoEstatal()),
+                        normalFont, boldFont, Color.WHITE);
+            }
+        } else if (retencionesGuardadas.compareTo(BigDecimal.ZERO) != 0) {
+            addTotalRow(rightTable, "Retenciones:", formatCurrency(retencionesGuardadas),
+                    normalFont, boldFont, Color.WHITE);
+        }
     }
 
     private void addTotalRow(PdfPTable table, String label, String value, Font labelFont, Font valueFont, Color backgroundColor) {
