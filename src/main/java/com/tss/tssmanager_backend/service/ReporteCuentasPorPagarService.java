@@ -116,8 +116,13 @@ public class ReporteCuentasPorPagarService {
         return reporte;
     }
 
+    // Una cuenta con abono se reporta "En proceso" aunque haya pasado su fecha (TSS-007).
     private String getEstatusReal(CuentaPorPagar cuenta, LocalDate hoy) {
         if ("Pagado".equals(cuenta.getEstatus())) return "Pagado";
+        if ("En proceso".equals(cuenta.getEstatus())
+                || (cuenta.getMontoPagado() != null && cuenta.getMontoPagado().compareTo(BigDecimal.ZERO) > 0)) {
+            return "En proceso";
+        }
         if ("Vencida".equals(cuenta.getEstatus())) return "Vencida";
         if (cuenta.getFechaPago() != null && cuenta.getFechaPago().isBefore(hoy)) {
             return "Vencida";
