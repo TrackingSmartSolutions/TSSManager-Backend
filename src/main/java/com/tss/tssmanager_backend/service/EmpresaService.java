@@ -66,6 +66,9 @@ public class EmpresaService {
     @Lazy
     private CotizacionService cotizacionService;
 
+    @Autowired
+    private CalculadoraImpuestosService calculadoraImpuestosService;
+
     @Cacheable(value = "empresas", key = "#id")
     public Empresa findById(Integer id) {
         return empresaRepository.findById(id).orElse(null);
@@ -265,38 +268,25 @@ public class EmpresaService {
                 boolean cuentaPagada = solicitud.getCuentaPorCobrar() != null
                         && solicitud.getCuentaPorCobrar().getEstatus() == EstatusPagoEnum.PAGADO;
 
-                boolean yaTimbrada = facturaRepository.findByNoSolicitud(solicitud.getIdentificador()).isPresent();
+                boolean yaTimbrada = calculadoraImpuestosService.estaTimbrada(solicitud);
 
                 if (cuentaPagada || yaTimbrada) {
                     logger.info("Saltando recálculo para solicitud {} porque está pagada o timbrada.", solicitud.getIdentificador());
                     continue;
                 }
 
-                BigDecimal subtotal = solicitud.getSubtotal();
-
-                BigDecimal iva = subtotal.multiply(new BigDecimal("0.16"));
-                solicitud.setIva(iva);
-
-                BigDecimal isrEstatal = BigDecimal.ZERO;
-                BigDecimal isrFederal = BigDecimal.ZERO;
-
-                if (solicitud.getTipo() == TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA &&
-                        (cliente.getRegimenFiscal().equals("601") ||
-                                cliente.getRegimenFiscal().equals("627"))) {
-
-                    String domicilioFiscal = cliente.getDomicilioFiscal() != null ? cliente.getDomicilioFiscal().toLowerCase() : "";
-                    boolean hasGuanajuato = domicilioFiscal.contains("gto") || domicilioFiscal.contains("guanajuato");
-                    boolean cpMatch = domicilioFiscal.matches(".*\\b(36|37|38)\\d{4}\\b.*");
-
-                    isrFederal = subtotal.multiply(new BigDecimal("0.0125"));
-
-                    if (cpMatch || hasGuanajuato) {
-                        isrEstatal = subtotal.multiply(new BigDecimal("0.02"));
-                    }
+                // TSS-006: calculadora única (régimen del emisor). Las notas no llevan impuestos.
+                CalculadoraImpuestosService.Desglose desglose;
+                try {
+                    desglose = calculadoraImpuestosService.calcular(solicitud.getSubtotal(), solicitud.getTipo(),
+                            solicitud.getEmisor(), cliente);
+                } catch (IllegalStateException e) {
+                    logger.warn("Solicitud {} no se recalculó: {}", solicitud.getIdentificador(), e.getMessage());
+                    continue;
                 }
 
-                BigDecimal total = subtotal.add(iva).subtract(isrEstatal).subtract(isrFederal);
-
+                BigDecimal total = desglose.total();
+                solicitud.setIva(desglose.iva());
                 solicitud.setTotal(total);
 
                 try {
