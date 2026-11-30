@@ -30,9 +30,6 @@ public class ReporteCuentasPorPagarService {
     private CuentaPorPagarRepository cuentaPorPagarRepository;
 
     @Autowired
-    private com.tss.tssmanager_backend.repository.SimRepository simRepository;
-
-    @Autowired
     private com.tss.tssmanager_backend.service.SimService simService;
 
     private static final Color PRIMARY_BLUE = new Color(30, 60, 114);
@@ -197,13 +194,6 @@ public class ReporteCuentasPorPagarService {
 
             if (tieneSim || esCategoriaTelcel) {
                 if (tieneSim) {
-                    Integer grupoId = c.getSim().getGrupo();
-                    String numeroPrincipal = "Sin Grupo / Individual";
-
-                    if (grupoId != null && grupoId > 0) {
-                        numeroPrincipal = simRepository.findNumeroPrincipalByGrupo(grupoId).orElse("No asignado");
-                    }
-
                     BigDecimal saldoActual = simService.obtenerSaldoNumerico(c.getSim().getId());
 
                     boolean montoEs50 = c.getMonto().compareTo(new BigDecimal("50")) == 0;
@@ -213,7 +203,7 @@ public class ReporteCuentasPorPagarService {
 
                     boolean usarSaldo = montoEs50 && esquemaEsPorSegundo && tieneSaldoSuficiente;
 
-                    pagosTelcel.add(new DatosTelcelEnriquecidos(c, numeroPrincipal, usarSaldo, grupoId != null ? grupoId : 9999));
+                    pagosTelcel.add(new DatosTelcelEnriquecidos(c, usarSaldo));
                 } else {
                     otrosPagos.add(c);
                 }
@@ -482,12 +472,10 @@ public class ReporteCuentasPorPagarService {
     // Clase auxiliar simple para transportar los datos calculados
     private static class DatosTelcelEnriquecidos {
         CuentaPorPagar cuenta;
-        String numeroPrincipal;
         boolean usarSaldo;
-        Integer grupoId;
 
-        public DatosTelcelEnriquecidos(CuentaPorPagar c, String np, boolean us, Integer g) {
-            this.cuenta = c; this.numeroPrincipal = np; this.usarSaldo = us; this.grupoId = g;
+        DatosTelcelEnriquecidos(CuentaPorPagar c, boolean us) {
+            this.cuenta = c; this.usarSaldo = us;
         }
     }
 
@@ -535,24 +523,40 @@ public class ReporteCuentasPorPagarService {
         title.setSpacingAfter(10);
         document.add(title);
 
-        // Agrupar por ID de Grupo
-        Map<Integer, List<DatosTelcelEnriquecidos>> agrupadoPorGrupo = datos.stream()
-                .collect(Collectors.groupingBy(d -> d.grupoId));
+        // TSS-003: una tabla por compañía (Telcel, M2M, Movistar), en el orden del catálogo de tarifas.
+        // Se agrupa por la tarifa y no por el grupo de la SIM, así Telcel sale en una sola tabla.
+        Map<String, List<DatosTelcelEnriquecidos>> agrupadoPorCompania = new LinkedHashMap<>();
+        Arrays.stream(TarifaSimEnum.values())
+                .map(TarifaSimEnum::getCompania)
+                .distinct()
+                .forEach(compania -> agrupadoPorCompania.put(compania, new ArrayList<>()));
+        for (DatosTelcelEnriquecidos d : datos) {
+            TarifaSimEnum tarifa = d.cuenta.getSim().getTarifa();
+            String compania = tarifa != null ? tarifa.getCompania() : "Sin tarifa";
+            agrupadoPorCompania.computeIfAbsent(compania, k -> new ArrayList<>()).add(d);
+        }
+        Comparator<DatosTelcelEnriquecidos> ordenFilas = Comparator
+                .comparing((DatosTelcelEnriquecidos d) -> d.cuenta.getFechaPago(),
+                        Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(d -> d.cuenta.getSim().getNumero(), Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(d -> d.cuenta.getId());
 
-        // Iterar sobre los grupos
-        for (Map.Entry<Integer, List<DatosTelcelEnriquecidos>> entry : agrupadoPorGrupo.entrySet()) {
+        for (Map.Entry<String, List<DatosTelcelEnriquecidos>> entry : agrupadoPorCompania.entrySet()) {
             List<DatosTelcelEnriquecidos> listaGrupo = entry.getValue();
-            Integer grupoId = entry.getKey();
-            String numeroPrincipal = listaGrupo.get(0).numeroPrincipal; // Todos en el grupo tienen el mismo padre
+            if (listaGrupo.isEmpty()) {
+                continue;
+            }
+            listaGrupo.sort(ordenFilas);
+            String compania = entry.getKey();
 
-            // Subtítulo del grupo con el dato clave (Número Principal)
+            // Subtítulo con la compañía
             PdfPTable groupHeaderTable = new PdfPTable(1);
             groupHeaderTable.setWidthPercentage(100);
             groupHeaderTable.setSpacingBefore(15);
             groupHeaderTable.setSpacingAfter(5);
 
             PdfPCell cellHeader = new PdfPCell(new Phrase(
-                    encabezadoGrupo(grupoId, numeroPrincipal),
+                    compania,
                     FontFactory.getFont(FontFactory.HELVETICA_BOLD, 11, Color.WHITE)
             ));
             cellHeader.setBackgroundColor(ACCENT_BLUE); // Azul un poco más claro para subsecciones
@@ -603,14 +607,6 @@ public class ReporteCuentasPorPagarService {
             }
             document.add(table);
         }
-    }
-
-    private String encabezadoGrupo(Integer grupoId, String numeroPrincipal) {
-        return Arrays.stream(TarifaSimEnum.values())
-                .filter(t -> Objects.equals(t.getGrupoFijo(), grupoId))
-                .findFirst()
-                .map(t -> String.format("Grupo %d - %s", grupoId, t.getCompania()))
-                .orElse(String.format("Grupo %d - Línea Principal: %s", grupoId, numeroPrincipal));
     }
 
     public byte[] generarReporteResumidoPDF(LocalDate fechaInicio, LocalDate fechaFin, String filtroEstatus, String filtroCuenta) throws Exception {

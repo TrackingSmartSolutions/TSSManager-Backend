@@ -13,14 +13,35 @@ import java.util.stream.Collectors;
  */
 public enum TarifaSimEnum {
 
-    POR_SEGUNDO("Por segundo", "Telcel", "TELCEL", Medicion.SALDO, null, new BigDecimal("50.00"), null),
-    SIN_LIMITE("Sin límite", "Telcel", "TELCEL", Medicion.DATOS, null, new BigDecimal("50.00"), null),
+    POR_SEGUNDO("Por segundo", "Telcel", "TELCEL", Medicion.SALDO, Grupos.TELCEL, new BigDecimal("50.00"), null),
+    SIN_LIMITE("Sin límite", "Telcel", "TELCEL", Medicion.DATOS, Grupos.TELCEL, new BigDecimal("50.00"), null),
     M2M_GLOBAL_15("M2M Global 15", "M2M", "M2M", Medicion.DATOS, 0, new BigDecimal("50.00"), 10),
     MOVISTAR_PRO_16("Movistar PRO 16", "Movistar", "MOVISTAR", Medicion.DATOS, 98, new BigDecimal("249.00"), 5);
 
     public enum Medicion { SALDO, DATOS }
 
+    /** Grupos fijos (las constantes del enum no pueden referirse a sus propios campos estáticos). */
+    private static final class Grupos {
+        /** TSS-003: todas las SIM Telcel van en un solo grupo. */
+        static final int TELCEL = 97;
+    }
+
+    public static final int GRUPO_TELCEL = Grupos.TELCEL;
     public static final int GRUPO_CLIENTES = 99;
+
+    /**
+     * Grupo que le corresponde a una SIM: 99 si es de un cliente; si es de TSS, el grupo fijo de su tarifa
+     * (Telcel 97, M2M 0, Movistar 98).
+     */
+    public static int grupoPara(ResponsableSimEnum responsable, TarifaSimEnum tarifa) {
+        if (responsable == ResponsableSimEnum.CLIENTE) {
+            return GRUPO_CLIENTES;
+        }
+        if (tarifa == null || tarifa.getGrupoFijo() == null) {
+            throw new IllegalStateException("La tarifa " + tarifa + " no tiene grupo asignado");
+        }
+        return tarifa.getGrupoFijo();
+    }
 
     private final String etiqueta;
     private final String compania;

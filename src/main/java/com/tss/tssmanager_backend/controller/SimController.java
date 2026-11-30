@@ -221,11 +221,6 @@ public class SimController {
         return ResponseEntity.ok(simService.obtenerSimsDisponibles());
     }
 
-    @GetMapping("/grupos-disponibles")
-    public ResponseEntity<List<Integer>> obtenerGruposDisponibles() {
-        return ResponseEntity.ok(simService.obtenerGruposDisponibles());
-    }
-
     @GetMapping("/validar-numero/{numero}")
     public ResponseEntity<Map<String, Boolean>> validarNumero(
             @PathVariable String numero,
