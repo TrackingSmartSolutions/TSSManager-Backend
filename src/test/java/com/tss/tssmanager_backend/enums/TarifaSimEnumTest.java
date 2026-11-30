@@ -62,6 +62,25 @@ class TarifaSimEnumTest {
     }
 
     @Test
+    void gruposFijosPorTarifa() {
+        // TSS-003: Telcel en un solo grupo (97)
+        assertEquals(97, TarifaSimEnum.POR_SEGUNDO.getGrupoFijo());
+        assertEquals(97, TarifaSimEnum.SIN_LIMITE.getGrupoFijo());
+        assertEquals(0, M2M.getGrupoFijo());
+        assertEquals(98, MOVISTAR.getGrupoFijo());
+        assertTrue(TarifaSimEnum.gruposReservados().containsAll(java.util.Set.of(0, 97, 98, 99)));
+    }
+
+    @Test
+    void grupoParaSegunResponsable() {
+        assertEquals(97, TarifaSimEnum.grupoPara(ResponsableSimEnum.TSS, TarifaSimEnum.POR_SEGUNDO));
+        assertEquals(97, TarifaSimEnum.grupoPara(ResponsableSimEnum.TSS, TarifaSimEnum.SIN_LIMITE));
+        assertEquals(0, TarifaSimEnum.grupoPara(ResponsableSimEnum.TSS, M2M));
+        assertEquals(98, TarifaSimEnum.grupoPara(ResponsableSimEnum.TSS, MOVISTAR));
+        assertEquals(99, TarifaSimEnum.grupoPara(ResponsableSimEnum.CLIENTE, TarifaSimEnum.SIN_LIMITE));
+    }
+
+    @Test
     void telcelNoTieneCorte() {
         assertThrows(IllegalStateException.class,
                 () -> TarifaSimEnum.POR_SEGUNDO.corteMesSiguiente(LocalDate.of(2027, 1, 1)));

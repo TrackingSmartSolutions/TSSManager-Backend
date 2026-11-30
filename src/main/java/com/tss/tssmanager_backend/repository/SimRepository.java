@@ -22,23 +22,8 @@ public interface SimRepository extends JpaRepository<Sim, Integer> {
     @Query("SELECT COUNT(s) FROM Sim s WHERE s.grupo = :grupo")
     Long countSimsByGrupo(Integer grupo);
 
-    @Query("SELECT MAX(s.grupo) FROM Sim s WHERE s.grupo NOT IN :reservados")
-    Integer findMaxGrupoExcluyendo(@Param("reservados") java.util.Collection<Integer> reservados);
-
-    @Query("SELECT s.numero FROM Sim s WHERE s.grupo = :grupo AND s.principal = 'SI'")
-    Optional<String> findNumeroPrincipalByGrupo(@Param("grupo") Integer grupo);
-
     @Query("SELECT DISTINCT s.grupo FROM Sim s WHERE s.grupo IS NOT NULL")
     List<Integer> findAllGroups();
-
-    @Query("SELECT COUNT(s) FROM Sim s WHERE s.grupo = :grupo AND s.principal = 'SI'")
-    Long countPrincipalesByGrupo(Integer grupo);
-
-    @Query("SELECT COUNT(s) FROM Sim s WHERE s.grupo = :grupo AND s.principal = 'NO'")
-    Long countNonPrincipalesByGrupo(Integer grupo);
-
-    @Query("SELECT COUNT(s) FROM Sim s WHERE s.grupo = :grupo AND s.principal = 'NO' AND s.id != :excludeId")
-    Long countNonPrincipalesByGrupoExcluding(@Param("grupo") Integer grupo, @Param("excludeId") Integer excludeId);
 
     @Query("SELECT s FROM Sim s WHERE s.equipo.imei = :imei")
     Optional<Sim> findByEquipoImei(@Param("imei") String imei);
@@ -65,24 +50,8 @@ public interface SimRepository extends JpaRepository<Sim, Integer> {
     @Query("SELECT s FROM Sim s LEFT JOIN FETCH s.equipo ORDER BY s.id DESC")
     Page<Sim> findAllWithEquipoPaged(Pageable pageable);
 
-    @Query(value = """
-    SELECT DISTINCT s.grupo 
-    FROM "SIMs" s 
-    WHERE s.grupo IS NOT NULL 
-    AND s.grupo != 99 
-    AND s.grupo != 0
-    ORDER BY s.grupo
-    """, nativeQuery = true)
-    List<Integer> findAllGroupsOptimized();
-
     @Query(value = "SELECT COUNT(*) FROM \"SIMs\" WHERE grupo = ?1", nativeQuery = true)
     Long countSimsByGrupoNative(Integer grupo);
-
-    @Query(value = "SELECT COUNT(*) FROM \"SIMs\" WHERE grupo = ?1 AND principal = 'SI'", nativeQuery = true)
-    Long countPrincipalesByGrupoNative(Integer grupo);
-
-    @Query(value = "SELECT COUNT(*) FROM \"SIMs\" WHERE grupo = ?1 AND principal = 'NO'", nativeQuery = true)
-    Long countNonPrincipalesByGrupoNative(Integer grupo);
 
     @Query(value = "SELECT * FROM \"SIMs\" WHERE LOWER(numero) = LOWER(?1)", nativeQuery = true)
     Optional<Sim> findByNumeroOptimized(String numero);

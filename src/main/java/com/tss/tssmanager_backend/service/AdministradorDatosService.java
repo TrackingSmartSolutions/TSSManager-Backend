@@ -448,12 +448,10 @@ public class AdministradorDatosService {
             }
 
             sim.setResponsable(ResponsableSimEnum.valueOf(record.get("responsable")));
-            sim.setPrincipal(PrincipalSimEnum.valueOf(record.get("principal")));
-
-            String grupoStr = record.get("grupo");
-            if (grupoStr != null && !grupoStr.isEmpty()) {
-                sim.setGrupo(Integer.parseInt(grupoStr));
-            }
+            // TSS-003: las columnas "principal" y "grupo" del CSV se ignoran; el grupo sale de la tarifa
+            // (Telcel 97, M2M 0, Movistar 98) o es 99 si la SIM es de un cliente.
+            sim.setPrincipal(PrincipalSimEnum.NO);
+            sim.setGrupo(TarifaSimEnum.grupoPara(sim.getResponsable(), sim.getTarifa()));
 
             String equipoImeiStr = record.get("equipo_imei");
             if (equipoImeiStr != null && !equipoImeiStr.isEmpty()) {
