@@ -11,6 +11,11 @@ import java.util.List;
 import java.util.Optional;
 
 public interface SimRepository extends JpaRepository<Sim, Integer> {
+    /** TSS-001 (ajuste único de vigencias). */
+    List<Sim> findByTarifaAndResponsableOrderByNumeroAsc(
+            com.tss.tssmanager_backend.enums.TarifaSimEnum tarifa,
+            com.tss.tssmanager_backend.enums.ResponsableSimEnum responsable);
+
     @Query("SELECT s FROM Sim s WHERE s.equipo IS NULL AND (s.responsable = 'TSS' OR s.responsable = 'CLIENTE')")
     List<Sim> findAvailableSims();
 

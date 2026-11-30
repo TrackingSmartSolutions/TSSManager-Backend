@@ -1,6 +1,7 @@
 package com.tss.tssmanager_backend.enums;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Objects;
@@ -12,10 +13,10 @@ import java.util.stream.Collectors;
  */
 public enum TarifaSimEnum {
 
-    POR_SEGUNDO("Por segundo", "Telcel", "TELCEL", Medicion.SALDO, null, new BigDecimal("50.00")),
-    SIN_LIMITE("Sin límite", "Telcel", "TELCEL", Medicion.DATOS, null, new BigDecimal("50.00")),
-    M2M_GLOBAL_15("M2M Global 15", "M2M", "M2M", Medicion.DATOS, 0, new BigDecimal("50.00")),
-    MOVISTAR_PRO_16("Movistar PRO 16", "Movistar", "MOVISTAR", Medicion.DATOS, 98, new BigDecimal("249.00"));
+    POR_SEGUNDO("Por segundo", "Telcel", "TELCEL", Medicion.SALDO, null, new BigDecimal("50.00"), null),
+    SIN_LIMITE("Sin límite", "Telcel", "TELCEL", Medicion.DATOS, null, new BigDecimal("50.00"), null),
+    M2M_GLOBAL_15("M2M Global 15", "M2M", "M2M", Medicion.DATOS, 0, new BigDecimal("50.00"), 10),
+    MOVISTAR_PRO_16("Movistar PRO 16", "Movistar", "MOVISTAR", Medicion.DATOS, 98, new BigDecimal("249.00"), 5);
 
     public enum Medicion { SALDO, DATOS }
 
@@ -27,15 +28,18 @@ public enum TarifaSimEnum {
     private final Medicion medicion;
     private final Integer grupoFijo;
     private final BigDecimal recargaDefault;
+    /** Día del mes en que vencen las CxP y la vigencia de la SIM; null = ciclo de +30 días (Telcel). */
+    private final Integer diaCorte;
 
     TarifaSimEnum(String etiqueta, String compania, String categoria,
-                  Medicion medicion, Integer grupoFijo, BigDecimal recargaDefault) {
+                  Medicion medicion, Integer grupoFijo, BigDecimal recargaDefault, Integer diaCorte) {
         this.etiqueta = etiqueta;
         this.compania = compania;
         this.categoria = categoria;
         this.medicion = medicion;
         this.grupoFijo = grupoFijo;
         this.recargaDefault = recargaDefault;
+        this.diaCorte = diaCorte;
     }
 
     public String getEtiqueta() { return etiqueta; }
@@ -48,6 +52,39 @@ public enum TarifaSimEnum {
     public boolean tieneGrupoFijo() { return grupoFijo != null; }
     public boolean usaDatos() { return medicion == Medicion.DATOS; }
     public boolean usaSaldo() { return medicion == Medicion.SALDO; }
+
+    public Integer getDiaCorte() { return diaCorte; }
+    public boolean tieneDiaCorte() { return diaCorte != null; }
+
+    /**
+     * Día de corte del mes siguiente al de {@code base}.
+     * Ej. M2M: 10-ene → 10-feb; 31-ene → 10-feb.
+     */
+    public LocalDate corteMesSiguiente(LocalDate base) {
+        if (diaCorte == null) {
+            throw new IllegalStateException("La tarifa " + name() + " no tiene día de corte");
+        }
+        return base.plusMonths(1).withDayOfMonth(diaCorte);
+    }
+
+    /**
+     * Próximo día de corte a partir de {@code hoy} (inclusive).
+     * Ej. M2M: 30-nov → 10-dic; 10-dic → 10-dic; 11-dic → 10-ene.
+     */
+    public LocalDate proximoCorteDesde(LocalDate hoy) {
+        if (diaCorte == null) {
+            throw new IllegalStateException("La tarifa " + name() + " no tiene día de corte");
+        }
+        return hoy.getDayOfMonth() <= diaCorte
+                ? hoy.withDayOfMonth(diaCorte)
+                : hoy.plusMonths(1).withDayOfMonth(diaCorte);
+    }
+
+    /** Vigencia renovada al pagar una CxP con fecha {@code fechaCxP}: solo avanza, nunca retrocede. */
+    public LocalDate vigenciaRenovada(LocalDate vigenciaActual, LocalDate fechaCxP) {
+        LocalDate calculada = corteMesSiguiente(fechaCxP);
+        return (vigenciaActual != null && vigenciaActual.isAfter(calculada)) ? vigenciaActual : calculada;
+    }
 
 
     public static Set<Integer> gruposReservados() {

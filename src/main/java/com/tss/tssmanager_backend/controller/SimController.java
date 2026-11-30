@@ -8,6 +8,8 @@ import com.tss.tssmanager_backend.enums.PrincipalSimEnum;
 import com.tss.tssmanager_backend.enums.ResponsableSimEnum;
 import com.tss.tssmanager_backend.enums.TarifaSimEnum;
 import com.tss.tssmanager_backend.repository.EquipoRepository;
+import com.tss.tssmanager_backend.dto.AjusteVigenciasReporteDTO;
+import com.tss.tssmanager_backend.service.AjusteVigenciasService;
 import com.tss.tssmanager_backend.service.SimService;
 import jakarta.persistence.EntityNotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +32,9 @@ public class SimController {
 
     @Autowired
     private SimService simService;
+
+    @Autowired
+    private AjusteVigenciasService ajusteVigenciasService;
 
     @Autowired
     private EquipoRepository equipoRepository;
@@ -405,5 +410,16 @@ public class SimController {
     @PostMapping("/reparar-cuenta-por-pagar/{numeroSim}")
     public ResponseEntity<Map<String, Object>> repararCuentaPorPagarUnaSim(@PathVariable String numeroSim) {
         return ResponseEntity.ok(simService.repararCuentaPorPagarPorNumeroSim(numeroSim));
+    }
+
+    /**
+     * TSS-001: ajuste único de vigencias M2M/Movistar al próximo día de corte.
+     * Por defecto es simulación (dryRun=true); con dryRun=false aplica los cambios.
+     */
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    @PostMapping("/ajuste-vigencias-corte")
+    public ResponseEntity<AjusteVigenciasReporteDTO> ajustarVigenciasCorte(
+            @RequestParam(defaultValue = "true") boolean dryRun) {
+        return ResponseEntity.ok(ajusteVigenciasService.ajustar(dryRun));
     }
 }

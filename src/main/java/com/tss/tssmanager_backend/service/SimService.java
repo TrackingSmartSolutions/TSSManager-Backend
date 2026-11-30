@@ -52,6 +52,8 @@ public class SimService {
 
     private static final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(SimService.class);
 
+    private static final java.time.ZoneId ZONA_MX = java.time.ZoneId.of("America/Mexico_City");
+
     private boolean compararBigDecimal(BigDecimal a, BigDecimal b) {
         if (a == null && b == null) return false;
         if (a == null || b == null) return true;
@@ -152,7 +154,12 @@ public class SimService {
 
             // Establecer valores por defecto para SIMs de TSS
             if (sim.getVigencia() == null) {
-                sim.setVigencia(Date.valueOf(LocalDate.now()));
+                LocalDate hoy = LocalDate.now(ZONA_MX);
+                // TSS-001: alta de M2M/Movistar sin vigencia → día de corte del mes siguiente al registro
+                LocalDate vigenciaDefault = (esSimNueva && sim.getTarifa().tieneDiaCorte())
+                        ? sim.getTarifa().corteMesSiguiente(hoy)
+                        : hoy;
+                sim.setVigencia(Date.valueOf(vigenciaDefault));
             }
             if (sim.getRecarga() == null) {
                 sim.setRecarga(sim.getTarifa().getRecargaDefault());
@@ -194,7 +201,7 @@ public class SimService {
                     try {
                         cuentaPorPagarRepository.actualizarMontoPorSim(savedSim.getId(), new BigDecimal("10.00"));
                     } catch (Exception e) {
-                        System.err.println("Error actualizando cuentas por pagar: " + e.getMessage());
+                        logger.error("Error actualizando cuentas por pagar de la SIM {}", savedSim.getId(), e);
                     }
                 }
             }
@@ -207,24 +214,23 @@ public class SimService {
                     try {
                         cuentaPorPagarRepository.actualizarMontoPorSim(savedSim.getId(), new BigDecimal("50.00"));
                     } catch (Exception e) {
-                        System.err.println("Error actualizando cuentas por pagar: " + e.getMessage());
+                        logger.error("Error actualizando cuentas por pagar de la SIM {}", savedSim.getId(), e);
                     }
                 }
             }
         }
 
         if (savedSim.getEquipo() != null) {
-            System.out.println("Vinculando equipo con IMEI: " + savedSim.getEquipo().getImei() + " a SIM con ID: " + savedSim.getId());
+            logger.debug("Vinculando equipo con IMEI {} a SIM con ID {}", savedSim.getEquipo().getImei(), savedSim.getId());
         } else if (savedSim.getId() != null && sim.getEquipo() == null) {
-            System.out.println("Desvinculando equipo de SIM con ID: " + savedSim.getId());
+            logger.debug("Desvinculando equipo de SIM con ID {}", savedSim.getId());
         }
 
         if (savedSim.getResponsable() == ResponsableSimEnum.TSS && esSimNueva) {
             try {
                 crearTransaccionAutomatica(savedSim);
             } catch (Exception e) {
-                System.err.println("Error al crear transacción automática para SIM " + savedSim.getNumero() + ": " + e.getMessage());
-                e.printStackTrace();
+                logger.error("Error al crear transacción automática para SIM {}", savedSim.getNumero(), e);
                 throw new RuntimeException("Error crítico al crear transacción automática: " + e.getMessage(), e);
             }
         }
@@ -247,12 +253,12 @@ public class SimService {
                 if (cambioEquipo || cambioRecarga || cambioVigencia || cambioTarifa) {
                     // Verificar si se desvinculó el equipo
                     if (cambioEquipo && equipoAnteriorId != null && equipoNuevoId == null) {
-                        System.out.println("SIM desvinculada de equipo - Se actualizarán cuentas por pagar a cuenta BN");
+                        logger.info("SIM {} desvinculada de equipo: sus cuentas por pagar pasan a la cuenta BN", savedSim.getNumero());
                     }
 
-                    actualizarCuentasPorPagarExistentes(savedSim);
+                    actualizarCuentasPorPagarExistentes(savedSim, cambioVigencia);
                 } else {
-                    System.out.println("No se detectaron cambios relevantes para actualizar cuentas por pagar");
+                    logger.debug("SIM {}: sin cambios relevantes para sus cuentas por pagar", savedSim.getNumero());
                 }
             } catch (Exception e) {
                 logger.error("FALLO al sincronizar cuentas por pagar de la SIM {} (id {}). " +
@@ -373,7 +379,11 @@ public class SimService {
         return cuentaRepository.save(nuevaCuenta);
     }
 
-    private void actualizarCuentasPorPagarExistentes(Sim sim) {
+    /**
+     * @param cambioVigencia true si el usuario cambió la vigencia. Solo entonces se mueve la fecha de las
+     *                       CxP abiertas; editar otros datos (recarga, equipo, tarifa) no toca fechas (TSS-001).
+     */
+    private void actualizarCuentasPorPagarExistentes(Sim sim, boolean cambioVigencia) {
         List<CuentaPorPagar> cuentasExistentes = cuentaPorPagarRepository.findBySimId(sim.getId());
 
         String nuevoNombreCuenta;
@@ -424,7 +434,7 @@ public class SimService {
                 }
             }
 
-            if (sim.getVigencia() != null) {
+            if (cambioVigencia && sim.getVigencia() != null) {
                 LocalDate fechaAnterior = cuenta.getFechaPago();
                 LocalDate nuevaFecha = sim.getVigencia().toLocalDate();
                 if (!nuevaFecha.equals(fechaAnterior)) {
