@@ -13,6 +13,10 @@ import java.util.List;
 import java.util.Optional;
 
 public interface CuentaPorCobrarRepository extends JpaRepository<CuentaPorCobrar, Integer> {
+
+    /** TSS-002: CxC con comprobante de pago descargable (URL real; excluye UPLOADING y ERROR_UPLOAD). */
+    @Query("SELECT c.id FROM CuentaPorCobrar c WHERE c.comprobantePagoUrl LIKE 'http%'")
+    List<Integer> findIdsConComprobante();
     boolean existsByFolio(String folio);
     boolean existsByCotizacionId(Integer cotizacionId);
     @Query("SELECT c FROM CuentaPorCobrar c WHERE c.fechaPago BETWEEN :start AND :end")

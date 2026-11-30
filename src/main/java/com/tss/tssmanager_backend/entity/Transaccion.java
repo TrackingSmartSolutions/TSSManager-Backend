@@ -72,4 +72,11 @@ public class Transaccion {
     @Column(name = "cuenta_por_pagar_id")
     private Integer cuentaPorPagarId;
 
+    /**
+     * TSS-002: true si es un ingreso ligado a una CxC con comprobante de pago descargable.
+     * Se calcula al listar; no se guarda en BD.
+     */
+    @Transient
+    private Boolean tieneComprobante;
+
 }
