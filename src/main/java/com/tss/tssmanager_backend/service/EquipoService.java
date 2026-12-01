@@ -52,6 +52,12 @@ public class EquipoService {
     @Autowired
     private TracksolidService tracksolidService;
 
+    @Autowired
+    private FulltrackService fulltrackService;
+
+    /** Plataformas internas cuyos equipos se consultan en Fulltrack. */
+    private static final Set<String> PLATAFORMAS_FULLTRACK = Set.of("FULLTRACK", "FBASIC");
+
     private static final Logger logger = LoggerFactory.getLogger(EquipoService.class);
 
     public Iterable<Equipo> obtenerTodosLosEquipos() {
@@ -854,6 +860,37 @@ public class EquipoService {
             }
         } catch (Exception e) {
             logger.error("Error consultando Tracksolid: " + e.getMessage());
+        }
+
+        // Si Fulltrack falla, las demás plataformas siguen
+        try {
+            List<Map<String, Object>> equiposFT = fulltrackService.obtenerEstatusEquipos(imeisExpirados);
+            for (Map<String, Object> dataFT : equiposFT) {
+                String imei = dataFT.get("imei") != null ? String.valueOf(dataFT.get("imei")).trim() : null;
+
+                if (imei == null || imei.isEmpty() || !PLATAFORMAS_FULLTRACK.contains(plataformaPorImei.get(imei))) {
+                    descartadosPorPlataforma++;
+                    continue;
+                }
+
+                boolean reportando = Boolean.TRUE.equals(dataFT.get("reportando"));
+                String motivo = (String) dataFT.get("motivoDetallado");
+
+                Map<String, String> info = new HashMap<>();
+                info.put("status", reportando ? "ONLINE" : "OFFLINE");
+                info.put("motivo", motivo != null ? motivo : FulltrackService.MOTIVO_SIN_RESPUESTA);
+                info.put("retrasado", "false");
+                info.put("ultimaConexion", String.valueOf(dataFT.getOrDefault("ultimaConexion", "N/A")));
+                info.put("ultimoFix", String.valueOf(dataFT.getOrDefault("ultimoFix", "N/A")));
+                info.put("desfaseMinutos", String.valueOf(dataFT.getOrDefault("desfaseMinutos", "N/A")));
+
+                Map<String, String> existente = resultadosApi.get(imei);
+                if (prioridadEstatus(info) > prioridadEstatus(existente)) {
+                    resultadosApi.put(imei, info);
+                }
+            }
+        } catch (Exception e) {
+            logger.error("Error consultando Fulltrack: {}", e.getMessage());
         }
 
         logger.info("IMEIs con estatus válido: {} | descartados por plataforma interna distinta: {}",

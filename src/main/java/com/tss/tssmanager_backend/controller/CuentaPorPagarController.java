@@ -1,10 +1,20 @@
 package com.tss.tssmanager_backend.controller;
 
 import com.tss.tssmanager_backend.dto.CuentaPorPagarDTO;
+import com.tss.tssmanager_backend.dto.PagoMasivoEstadoDTO;
+import com.tss.tssmanager_backend.dto.PagoMasivoRequestDTO;
+import com.tss.tssmanager_backend.dto.PagoMasivoResumenDTO;
 import com.tss.tssmanager_backend.dto.RegenerarRequestDTO;
 import com.tss.tssmanager_backend.dto.ReporteCuentasPorPagarDTO;
 import com.tss.tssmanager_backend.entity.CuentaPorPagar;
 import com.tss.tssmanager_backend.service.CuentaPorPagarService;
+import com.tss.tssmanager_backend.service.PagoMasivoCxPService;
+import com.tss.tssmanager_backend.security.CustomUserDetails;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import com.tss.tssmanager_backend.service.ReporteCuentasPorPagarService;
 import com.tss.tssmanager_backend.service.TransaccionService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/cuentas-por-pagar")
@@ -28,6 +39,10 @@ public class CuentaPorPagarController {
     private ReporteCuentasPorPagarService reporteService;
     @Autowired
     private com.tss.tssmanager_backend.service.CalendarioService calendarioService;
+    @Autowired
+    private PagoMasivoCxPService pagoMasivoCxPService;
+
+    private static final Logger logger = LoggerFactory.getLogger(CuentaPorPagarController.class);
 
     @GetMapping
     public ResponseEntity<List<CuentaPorPagar>> obtenerTodasLasCuentasPorPagar(
@@ -235,5 +250,55 @@ public class CuentaPorPagarController {
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
+    }
+
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    @GetMapping("/pago-masivo/resumen")
+    public ResponseEntity<?> resumenPagoMasivo(@RequestParam String categoria) {
+        try {
+            PagoMasivoResumenDTO resumen = pagoMasivoCxPService.resumen(categoria);
+            return ResponseEntity.ok(resumen);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("mensaje", e.getMessage()));
+        } catch (Exception e) {
+            logger.error("Error al obtener el resumen del pago masivo {}", categoria, e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("mensaje", "Error al obtener el resumen del pago masivo"));
+        }
+    }
+
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    @PostMapping("/pago-masivo")
+    public ResponseEntity<?> iniciarPagoMasivo(@RequestBody PagoMasivoRequestDTO request) {
+        try {
+            PagoMasivoEstadoDTO estado = pagoMasivoCxPService.iniciar(request, usuarioAutenticadoId());
+            return ResponseEntity.status(HttpStatus.ACCEPTED).body(estado);
+        } catch (PagoMasivoCxPService.ConflictoPagoMasivoException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("mensaje", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("mensaje", e.getMessage()));
+        } catch (Exception e) {
+            logger.error("Error al iniciar el pago masivo {}", request.getCategoria(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("mensaje", "Error al iniciar el pago masivo"));
+        }
+    }
+
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
+    @GetMapping("/pago-masivo/estado")
+    public ResponseEntity<?> estadoPagoMasivo(@RequestParam String categoria) {
+        try {
+            return ResponseEntity.ok(pagoMasivoCxPService.estado(categoria));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("mensaje", e.getMessage()));
+        }
+    }
+
+    private Integer usuarioAutenticadoId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof CustomUserDetails usuario) {
+            return usuario.getId();
+        }
+        return null;
     }
 }

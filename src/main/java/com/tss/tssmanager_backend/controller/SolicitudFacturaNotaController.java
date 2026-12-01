@@ -40,15 +40,23 @@ public class SolicitudFacturaNotaController {
 
     // Endpoints para Emisor
     @PostMapping("/emisores")
-    public ResponseEntity<Emisor> crearEmisor(@RequestPart Emisor emisor, @RequestPart(required = false) MultipartFile constanciaRegimen) throws Exception {
+    public ResponseEntity<?> crearEmisor(@RequestPart Emisor emisor, @RequestPart(required = false) MultipartFile constanciaRegimen) throws Exception {
         logger.info("Solicitud para crear emisor: {}", emisor.getNombre());
-        return ResponseEntity.ok(solicitudService.crearEmisor(emisor, constanciaRegimen));
+        try {
+            return ResponseEntity.ok(solicitudService.crearEmisor(emisor, constanciaRegimen));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("mensaje", e.getMessage()));
+        }
     }
 
     @PutMapping("/emisores/{id}")
-    public ResponseEntity<Emisor> actualizarEmisor(@PathVariable Integer id, @RequestPart Emisor emisor, @RequestPart(required = false) MultipartFile constanciaRegimen) throws Exception {
+    public ResponseEntity<?> actualizarEmisor(@PathVariable Integer id, @RequestPart Emisor emisor, @RequestPart(required = false) MultipartFile constanciaRegimen) throws Exception {
         logger.info("Solicitud para actualizar emisor con ID: {}", id);
-        return ResponseEntity.ok(solicitudService.actualizarEmisor(id, emisor, constanciaRegimen));
+        try {
+            return ResponseEntity.ok(solicitudService.actualizarEmisor(id, emisor, constanciaRegimen));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("mensaje", e.getMessage()));
+        }
     }
 
     @DeleteMapping("/emisores/{id}")
@@ -66,15 +74,23 @@ public class SolicitudFacturaNotaController {
 
     // Endpoints para SolicitudFacturaNota
     @PostMapping
-    public ResponseEntity<SolicitudFacturaNotaDTO> crearSolicitud(@RequestBody SolicitudFacturaNota solicitud) throws Exception {
+    public ResponseEntity<?> crearSolicitud(@RequestBody SolicitudFacturaNota solicitud) throws Exception {
         logger.info("Solicitud para crear solicitud de tipo: {}", solicitud.getTipo());
-        return ResponseEntity.ok(solicitudService.crearSolicitud(solicitud));
+        try {
+            return ResponseEntity.ok(solicitudService.crearSolicitud(solicitud));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("mensaje", e.getMessage()));
+        }
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<SolicitudFacturaNotaDTO> actualizarSolicitud(@PathVariable Integer id, @RequestBody SolicitudFacturaNota solicitud) throws Exception {
+    public ResponseEntity<?> actualizarSolicitud(@PathVariable Integer id, @RequestBody SolicitudFacturaNota solicitud) throws Exception {
         logger.info("Solicitud para actualizar solicitud con ID: {}", id);
-        return ResponseEntity.ok(solicitudService.actualizarSolicitud(id, solicitud));
+        try {
+            return ResponseEntity.ok(solicitudService.actualizarSolicitud(id, solicitud));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("mensaje", e.getMessage()));
+        }
     }
 
     @DeleteMapping("/{id}")

@@ -58,6 +58,8 @@ public class CuentaPorPagarService {
     /** Forma de pago por defecto para cuentas regeneradas de SIMs: 28 = Tarjeta de débito. */
     private static final String FORMA_PAGO_DEFAULT_SIM = "28";
 
+    private static final ZoneId ZONA_MX = ZoneId.of("America/Mexico_City");
+
     public List<CuentaPorPagar> obtenerTodas(String estatus) {
 
         if ("Todas".equals(estatus) || estatus == null) {
@@ -69,6 +71,12 @@ public class CuentaPorPagarService {
 
     @Transactional
     public void marcarComoPagada(Integer id, LocalDate fechaPago, BigDecimal montoPago, String formaPago, Integer usuarioId, boolean regenerarAutomaticamente, Integer cantidadCreditos) {
+        marcarComoPagada(id, fechaPago, montoPago, formaPago, usuarioId, regenerarAutomaticamente, cantidadCreditos, null);
+    }
+
+    /** @param fechaTransaccion fecha de la transacción de pago; si es null se usa la de la CxP. */
+    @Transactional
+    public void marcarComoPagada(Integer id, LocalDate fechaPago, BigDecimal montoPago, String formaPago, Integer usuarioId, boolean regenerarAutomaticamente, Integer cantidadCreditos, LocalDate fechaTransaccion) {
         CuentaPorPagar cuenta = cuentasPorPagarRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new IllegalArgumentException("Cuenta por pagar no encontrada con ID: " + id));
 
@@ -113,14 +121,16 @@ public class CuentaPorPagarService {
 
         cuentasPorPagarRepository.save(cuenta);
 
+        LocalDate fechaRegistroPago = fechaTransaccion != null ? fechaTransaccion : cuenta.getFechaPago();
+
         Transaccion transaccionPago = new Transaccion();
-        transaccionPago.setFecha(cuenta.getFechaPago());
+        transaccionPago.setFecha(fechaRegistroPago);
         transaccionPago.setTipo(com.tss.tssmanager_backend.enums.TipoTransaccionEnum.GASTO);
         transaccionPago.setCategoria(transaccionOriginal.getCategoria());
         transaccionPago.setCuenta(cuenta.getCuenta());
         transaccionPago.setMonto(montoPago);
         transaccionPago.setEsquema(com.tss.tssmanager_backend.enums.EsquemaTransaccionEnum.UNICA);
-        transaccionPago.setFechaPago(cuenta.getFechaPago());
+        transaccionPago.setFechaPago(fechaRegistroPago);
         transaccionPago.setFormaPago(formaPago);
         transaccionPago.setNotas("Transacción generada desde Cuentas por Pagar - " + (transaccionOriginal.getNotas() != null ? transaccionOriginal.getNotas() : ""));
         transaccionPago.setFechaCreacion(LocalDateTime.now());
@@ -134,7 +144,7 @@ public class CuentaPorPagarService {
             try {
                 comisionService.aplicarPagoComisiones(cuenta.getCuenta().getId(), montoPago);
             } catch (Exception e) {
-                System.err.println("Error al aplicar pago de comisiones: " + e.getMessage());
+                logger.error("Error al aplicar pago de comisiones de la CxP {}", cuenta.getId(), e);
             }
         }
 
@@ -270,13 +280,14 @@ public class CuentaPorPagarService {
 
         BigDecimal montoPagadoActual = cuenta.getMontoPagado() != null ? cuenta.getMontoPagado() : BigDecimal.ZERO;
         BigDecimal saldoActual = cuenta.getSaldoPendiente() != null ? cuenta.getSaldoPendiente() : cuenta.getMonto();
-        LocalDate hoy = LocalDate.now();
+        LocalDate hoy = LocalDate.now(ZONA_MX);
 
         if (saldoActual.compareTo(BigDecimal.ZERO) <= 0) {
             cuenta.setEstatus("Pagado");
 
             if (cuenta.getSim() != null) {
-                LocalDate fechaParaVigencia = (fechaPago != null) ? fechaPago : LocalDate.now();
+                // Con día de corte se ignora esta fecha y se usa la de la CxP
+                LocalDate fechaParaVigencia = (fechaPago != null) ? fechaPago : hoy;
                 actualizarVigenciaSim(cuenta, fechaParaVigencia);
             }
 
@@ -305,23 +316,25 @@ public class CuentaPorPagarService {
         cuentasPorPagarRepository.delete(cuenta);
     }
 
-    private void actualizarVigenciaSim(CuentaPorPagar cuenta, LocalDate fechaPago) {
-        if (cuenta.getSim() != null) {
-            try {
-                Sim sim = cuenta.getSim();
-                Transaccion transaccion = cuenta.getTransaccion();
-
-                // Calcular la próxima fecha sumando exactamente 30 días
-                LocalDate nuevaVigencia = fechaPago.plusDays(30);
-
-                sim.setVigencia(Date.valueOf(nuevaVigencia));
-                simRepository.save(sim);
-
-                System.out.println("Vigencia de SIM " + sim.getNumero() + " actualizada a: " + nuevaVigencia + " (desde fecha de pago: " + fechaPago + ")");
-            } catch (Exception e) {
-                System.err.println("Error al actualizar vigencia de SIM: " + e.getMessage());
-            }
+    /** Con día de corte, el del mes siguiente a la CxP sin retroceder; sin corte, +30 días. Propaga errores. */
+    private void actualizarVigenciaSim(CuentaPorPagar cuenta, LocalDate fechaReferencia) {
+        Sim sim = cuenta.getSim();
+        if (sim == null) {
+            return;
         }
+        LocalDate vigenciaActual = sim.getVigencia() != null ? sim.getVigencia().toLocalDate() : null;
+        LocalDate nuevaVigencia;
+        if (sim.getTarifa() != null && sim.getTarifa().tieneDiaCorte()) {
+            nuevaVigencia = sim.getTarifa().vigenciaRenovada(vigenciaActual, cuenta.getFechaPago());
+        } else {
+            nuevaVigencia = fechaReferencia.plusDays(30);
+        }
+
+        sim.setVigencia(Date.valueOf(nuevaVigencia));
+        simRepository.save(sim);
+
+        logger.info("Vigencia de SIM {} actualizada de {} a {} (CxP {} con fecha {})",
+                sim.getNumero(), vigenciaActual, nuevaVigencia, cuenta.getId(), cuenta.getFechaPago());
     }
 
     private void verificarYRegenerarSiEsNecesario(CuentaPorPagar cuentaPagada, Transaccion transaccionOriginal, boolean regenerarAutomaticamente, LocalDate fechaPagoReal, String formaPago) {
@@ -400,7 +413,12 @@ public class CuentaPorPagarService {
             nuevaTransaccion.setMonto(nuevoMonto != null ? nuevoMonto : transaccionOriginal.getMonto());
             nuevaTransaccion.setEsquema(transaccionOriginal.getEsquema());
 
-            LocalDate proximaFechaPago = calcularProximaFechaPago(fechaUltimoPago, transaccionOriginal.getEsquema());
+            LocalDate proximaFechaPago;
+            if (simAsociada != null && simAsociada.getTarifa() != null && simAsociada.getTarifa().tieneDiaCorte()) {
+                proximaFechaPago = simAsociada.getTarifa().corteMesSiguiente(fechaUltimoPago);
+            } else {
+                proximaFechaPago = calcularProximaFechaPago(fechaUltimoPago, transaccionOriginal.getEsquema());
+            }
             nuevaTransaccion.setFechaPago(proximaFechaPago);
 
             String formaPagoFinal;
@@ -440,12 +458,12 @@ public class CuentaPorPagarService {
             }
 
             if (simAsociada != null) {
-                System.out.println("SIM " + simAsociada.getNumero() + " asociada a " + nuevasCuentas.size() + " nuevas cuentas por pagar");
+                logger.info("SIM {} asociada a {} nueva(s) cuenta(s) por pagar con fecha {}",
+                        simAsociada.getNumero(), nuevasCuentas.size(), proximaFechaPago);
             }
 
         } catch (Exception e) {
-            System.err.println("Error al regenerar cuentas por pagar: " + e.getMessage());
-            e.printStackTrace();
+            logger.error("Error al regenerar cuentas por pagar de la transacción {}", transaccionOriginal.getId(), e);
             throw new RuntimeException("Error crítico al regenerar cuentas por pagar: " + e.getMessage(), e);
         }
     }

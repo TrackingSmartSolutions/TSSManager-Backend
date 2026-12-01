@@ -28,4 +28,8 @@ public class Emisor {
 
     @Column(name = "constancia_regimen_fiscal_url")
     private String constanciaRegimenFiscalUrl;
+
+    /** Clave SAT; define si el emisor es persona física o moral. */
+    @Column(name = "regimen_fiscal", length = 10)
+    private String regimenFiscal;
 }

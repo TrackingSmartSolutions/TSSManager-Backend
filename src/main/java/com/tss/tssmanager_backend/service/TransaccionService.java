@@ -19,7 +19,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class TransaccionService {
@@ -35,6 +37,8 @@ public class TransaccionService {
     @Autowired
     private CuentaPorPagarRepository cuentaPorPagarRepository;
     @Autowired
+    private com.tss.tssmanager_backend.repository.CuentaPorCobrarRepository cuentaPorCobrarRepository;
+    @Autowired
     @Lazy
     private CuentaPorPagarService cuentaPorPagarService;
     @Autowired
@@ -42,7 +46,16 @@ public class TransaccionService {
     private CuentaPorCobrarService cuentaPorCobrarService;
 
     public List<Transaccion> obtenerTodas() {
-        return transaccionRepository.findAll();
+        List<Transaccion> transacciones = transaccionRepository.findAll();
+
+        // Una sola consulta extra para todos los ingresos
+        Set<Integer> cxcConComprobante = new HashSet<>(cuentaPorCobrarRepository.findIdsConComprobante());
+        for (Transaccion t : transacciones) {
+            t.setTieneComprobante(t.getTipo() == TipoTransaccionEnum.INGRESO
+                    && t.getCuentaPorCobrarId() != null
+                    && cxcConComprobante.contains(t.getCuentaPorCobrarId()));
+        }
+        return transacciones;
     }
 
     @Transactional

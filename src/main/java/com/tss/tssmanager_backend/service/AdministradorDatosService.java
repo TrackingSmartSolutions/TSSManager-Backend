@@ -448,12 +448,9 @@ public class AdministradorDatosService {
             }
 
             sim.setResponsable(ResponsableSimEnum.valueOf(record.get("responsable")));
-            sim.setPrincipal(PrincipalSimEnum.valueOf(record.get("principal")));
-
-            String grupoStr = record.get("grupo");
-            if (grupoStr != null && !grupoStr.isEmpty()) {
-                sim.setGrupo(Integer.parseInt(grupoStr));
-            }
+            // Las columnas principal y grupo del CSV se ignoran; el grupo sale de la tarifa
+            sim.setPrincipal(PrincipalSimEnum.NO);
+            sim.setGrupo(TarifaSimEnum.grupoPara(sim.getResponsable(), sim.getTarifa()));
 
             String equipoImeiStr = record.get("equipo_imei");
             if (equipoImeiStr != null && !equipoImeiStr.isEmpty()) {

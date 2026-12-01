@@ -52,6 +52,8 @@ public class SimService {
 
     private static final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(SimService.class);
 
+    private static final java.time.ZoneId ZONA_MX = java.time.ZoneId.of("America/Mexico_City");
+
     private boolean compararBigDecimal(BigDecimal a, BigDecimal b) {
         if (a == null && b == null) return false;
         if (a == null || b == null) return true;
@@ -66,93 +68,27 @@ public class SimService {
             throw new IllegalStateException("Ya existe una SIM con este número");
         }
         if (sim.getResponsable() == ResponsableSimEnum.CLIENTE) {
-            sim.setGrupo(99);
+            sim.setGrupo(TarifaSimEnum.GRUPO_CLIENTES);
             sim.setVigencia(null);
             sim.setRecarga(null);
             sim.setContrasena(null);
             sim.setPrincipal(PrincipalSimEnum.NO);
         } else {
-            if (sim.getId() != null) {
-                Sim simExistente = simRepository.findById(sim.getId())
-                        .orElseThrow(() -> new EntityNotFoundException("SIM no encontrada."));
-
-                TarifaSimEnum tarifaNueva = sim.getTarifa();
-                boolean saleDeGrupoFijo = simExistente.getTarifa().tieneGrupoFijo()
-                        && !tarifaNueva.tieneGrupoFijo();
-
-                if (tarifaNueva.tieneGrupoFijo()) {
-                    sim.setGrupo(tarifaNueva.getGrupoFijo());
-                    sim.setPrincipal(PrincipalSimEnum.NO);
-
-                } else if (saleDeGrupoFijo) {
-                    if (sim.getPrincipal() == PrincipalSimEnum.SI) {
-                        sim.setGrupo(generarNuevoGrupo());
-                    } else {
-                        Integer grupoDestino = sim.getGrupo();
-                        if (grupoDestino == null || TarifaSimEnum.gruposReservados().contains(grupoDestino)) {
-                            throw new IllegalStateException(
-                                    "Al cambiar desde la tarifa " + simExistente.getTarifa().getEtiqueta() +
-                                            " debe seleccionar un grupo destino válido o marcar la SIM como principal.");
-                        }
-                        validarEspacioEnGrupo(grupoDestino, sim.getId());
-                        sim.setGrupo(grupoDestino);
-                    }
-
-                } else {
-                    // Si cambia de NO principal a SI principal, generar nuevo grupo
-                    if (simExistente.getPrincipal() == PrincipalSimEnum.NO &&
-                            sim.getPrincipal() == PrincipalSimEnum.SI) {
-                        sim.setGrupo(generarNuevoGrupo());
-                    }
-                    else if (simExistente.getPrincipal() == PrincipalSimEnum.SI &&
-                            sim.getPrincipal() == PrincipalSimEnum.NO) {
-                        if (sim.getGrupo() == null) {
-                            throw new IllegalStateException("Debe especificar un grupo para SIM no principal.");
-                        }
-                        Long nonPrincipalCount = simRepository.countNonPrincipalesByGrupoExcluding(sim.getGrupo(), sim.getId());
-                        if (nonPrincipalCount >= 5) {
-                            throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 5 SIMs no principales.");
-                        }
-                    }
-                    else if (sim.getPrincipal() == PrincipalSimEnum.SI) {
-                        sim.setGrupo(simExistente.getGrupo());
-                    }
-                    else if (sim.getPrincipal() == PrincipalSimEnum.NO && sim.getGrupo() != null) {
-                        Long nonPrincipalCount = simRepository.countNonPrincipalesByGrupoExcluding(sim.getGrupo(), sim.getId());
-                        if (nonPrincipalCount >= 5) {
-                            throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 5 SIMs no principales.");
-                        }
-                    }
-                }
-            } else {
-                // Tarifas con grupo fijo: M2M (grupo 0) y Movistar (grupo 98)
-                if (sim.getTarifa().tieneGrupoFijo()) {
-                    sim.setGrupo(sim.getTarifa().getGrupoFijo());
-                    sim.setPrincipal(PrincipalSimEnum.NO);
-                } else if (sim.getPrincipal() == PrincipalSimEnum.SI) {
-                    sim.setGrupo(generarNuevoGrupo());
-                } else if (sim.getGrupo() != null) {
-                    // Validar espacio en el grupo para SIM no principal
-                    Long principalCount = simRepository.countPrincipalesByGrupo(sim.getGrupo());
-                    Long nonPrincipalCount = simRepository.countNonPrincipalesByGrupo(sim.getGrupo());
-
-                    // Para SIM NO principal, solo validar:
-                    // 1. Que no exceda el límite de 5 SIMs no principales
-                    // 2. Que el total no exceda 6 SIMs (1 principal + 5 no principales)
-                    if (nonPrincipalCount >= 5) {
-                        throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 5 SIMs no principales.");
-                    }
-                    if (principalCount + nonPrincipalCount >= 6) {
-                        throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 6 SIMs.");
-                    }
-                } else {
-                    throw new IllegalStateException("Debe especificar un grupo para SIM no principal.");
-                }
+            if (sim.getId() != null && !simRepository.existsById(sim.getId())) {
+                throw new EntityNotFoundException("SIM no encontrada.");
             }
+            // El grupo sale de la tarifa; el campo principal se conserva en BD pero ya no se usa
+            sim.setGrupo(TarifaSimEnum.grupoPara(sim.getResponsable(), sim.getTarifa()));
+            sim.setPrincipal(PrincipalSimEnum.NO);
 
             // Establecer valores por defecto para SIMs de TSS
             if (sim.getVigencia() == null) {
-                sim.setVigencia(Date.valueOf(LocalDate.now()));
+                LocalDate hoy = LocalDate.now(ZONA_MX);
+                // M2M/Movistar: día de corte del mes siguiente al registro
+                LocalDate vigenciaDefault = (esSimNueva && sim.getTarifa().tieneDiaCorte())
+                        ? sim.getTarifa().corteMesSiguiente(hoy)
+                        : hoy;
+                sim.setVigencia(Date.valueOf(vigenciaDefault));
             }
             if (sim.getRecarga() == null) {
                 sim.setRecarga(sim.getTarifa().getRecargaDefault());
@@ -194,7 +130,7 @@ public class SimService {
                     try {
                         cuentaPorPagarRepository.actualizarMontoPorSim(savedSim.getId(), new BigDecimal("10.00"));
                     } catch (Exception e) {
-                        System.err.println("Error actualizando cuentas por pagar: " + e.getMessage());
+                        logger.error("Error actualizando cuentas por pagar de la SIM {}", savedSim.getId(), e);
                     }
                 }
             }
@@ -207,24 +143,23 @@ public class SimService {
                     try {
                         cuentaPorPagarRepository.actualizarMontoPorSim(savedSim.getId(), new BigDecimal("50.00"));
                     } catch (Exception e) {
-                        System.err.println("Error actualizando cuentas por pagar: " + e.getMessage());
+                        logger.error("Error actualizando cuentas por pagar de la SIM {}", savedSim.getId(), e);
                     }
                 }
             }
         }
 
         if (savedSim.getEquipo() != null) {
-            System.out.println("Vinculando equipo con IMEI: " + savedSim.getEquipo().getImei() + " a SIM con ID: " + savedSim.getId());
+            logger.debug("Vinculando equipo con IMEI {} a SIM con ID {}", savedSim.getEquipo().getImei(), savedSim.getId());
         } else if (savedSim.getId() != null && sim.getEquipo() == null) {
-            System.out.println("Desvinculando equipo de SIM con ID: " + savedSim.getId());
+            logger.debug("Desvinculando equipo de SIM con ID {}", savedSim.getId());
         }
 
         if (savedSim.getResponsable() == ResponsableSimEnum.TSS && esSimNueva) {
             try {
                 crearTransaccionAutomatica(savedSim);
             } catch (Exception e) {
-                System.err.println("Error al crear transacción automática para SIM " + savedSim.getNumero() + ": " + e.getMessage());
-                e.printStackTrace();
+                logger.error("Error al crear transacción automática para SIM {}", savedSim.getNumero(), e);
                 throw new RuntimeException("Error crítico al crear transacción automática: " + e.getMessage(), e);
             }
         }
@@ -247,12 +182,12 @@ public class SimService {
                 if (cambioEquipo || cambioRecarga || cambioVigencia || cambioTarifa) {
                     // Verificar si se desvinculó el equipo
                     if (cambioEquipo && equipoAnteriorId != null && equipoNuevoId == null) {
-                        System.out.println("SIM desvinculada de equipo - Se actualizarán cuentas por pagar a cuenta BN");
+                        logger.info("SIM {} desvinculada de equipo: sus cuentas por pagar pasan a la cuenta BN", savedSim.getNumero());
                     }
 
-                    actualizarCuentasPorPagarExistentes(savedSim);
+                    actualizarCuentasPorPagarExistentes(savedSim, cambioVigencia);
                 } else {
-                    System.out.println("No se detectaron cambios relevantes para actualizar cuentas por pagar");
+                    logger.debug("SIM {}: sin cambios relevantes para sus cuentas por pagar", savedSim.getNumero());
                 }
             } catch (Exception e) {
                 logger.error("FALLO al sincronizar cuentas por pagar de la SIM {} (id {}). " +
@@ -265,7 +200,7 @@ public class SimService {
         return savedSim;
     }
 
-    @CacheEvict(value = {"gruposDisponibles", "simsDisponibles"}, allEntries = true)
+    @CacheEvict(value = {"simsDisponibles"}, allEntries = true)
     public void limpiarCacheSims() {
         System.out.println("Cache de SIMs y grupos disponibles limpiado");
     }
@@ -373,7 +308,8 @@ public class SimService {
         return cuentaRepository.save(nuevaCuenta);
     }
 
-    private void actualizarCuentasPorPagarExistentes(Sim sim) {
+    /** Las fechas de las CxP abiertas solo se mueven si cambió la vigencia. */
+    private void actualizarCuentasPorPagarExistentes(Sim sim, boolean cambioVigencia) {
         List<CuentaPorPagar> cuentasExistentes = cuentaPorPagarRepository.findBySimId(sim.getId());
 
         String nuevoNombreCuenta;
@@ -424,7 +360,7 @@ public class SimService {
                 }
             }
 
-            if (sim.getVigencia() != null) {
+            if (cambioVigencia && sim.getVigencia() != null) {
                 LocalDate fechaAnterior = cuenta.getFechaPago();
                 LocalDate nuevaFecha = sim.getVigencia().toLocalDate();
                 if (!nuevaFecha.equals(fechaAnterior)) {
@@ -505,12 +441,6 @@ public class SimService {
 
         return nombreCuenta;
     }
-
-    @Cacheable(value = "gruposDisponibles", unless = "#result.isEmpty()")
-    public List<Integer> obtenerGruposDisponibles() {
-        return obtenerGruposDisponiblesOptimizado();
-    }
-
 
     public List<Integer> obtenerTodosLosGrupos() {
         return simRepository.findAllGroupsForFilter();
@@ -637,31 +567,6 @@ public class SimService {
         return historialSaldosSimRepository.findBySimNumeroOrderByFechaDesc(sim.getNumero());
     }
 
-    private Integer generarNuevoGrupo() {
-        // Nunca genera un grupo reservado (0 = M2M, 98 = Movistar, 99 = Clientes)
-        Set<Integer> reservados = TarifaSimEnum.gruposReservados();
-        Integer max = simRepository.findMaxGrupoExcluyendo(reservados);
-        int siguiente = (max != null && max > 0 ? max : 0) + 1;
-        while (reservados.contains(siguiente)) {
-            siguiente++;
-        }
-        return siguiente;
-    }
-
-    private void validarEspacioEnGrupo(Integer grupo, Integer simIdExcluida) {
-        Long principales = simRepository.countPrincipalesByGrupo(grupo);
-        Long noPrincipales = (simIdExcluida != null)
-                ? simRepository.countNonPrincipalesByGrupoExcluding(grupo, simIdExcluida)
-                : simRepository.countNonPrincipalesByGrupo(grupo);
-
-        if (noPrincipales >= 5) {
-            throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 5 SIMs no principales.");
-        }
-        if (principales + noPrincipales >= 6) {
-            throw new IllegalStateException("El grupo seleccionado ya tiene el máximo de 6 SIMs.");
-        }
-    }
-
     private SimDTO convertToDTO(Sim sim) {
         SimDTO dto = new SimDTO();
         dto.setId(sim.getId());
@@ -711,21 +616,6 @@ public class SimService {
         return simRepository.findById(id)
                 .map(this::convertToDTO)
                 .orElseThrow(() -> new EntityNotFoundException("SIM no encontrada"));
-    }
-
-    @Cacheable(value = "gruposDisponibles", unless = "#result.isEmpty()")
-        public List<Integer> obtenerGruposDisponiblesOptimizado() {
-            return simRepository.findAllGroupsOptimized().stream()
-                    .filter(group -> {
-                        if (TarifaSimEnum.gruposReservados().contains(group)) return false;
-
-                        Long principalCount = simRepository.countPrincipalesByGrupoNative(group);
-                        Long nonPrincipalCount = simRepository.countNonPrincipalesByGrupoNative(group);
-
-                        return (principalCount == 1 && nonPrincipalCount < 5) ||
-                                (principalCount == 0 && nonPrincipalCount == 0);
-                    })
-                    .toList();
     }
 
     @Transactional(readOnly = true)

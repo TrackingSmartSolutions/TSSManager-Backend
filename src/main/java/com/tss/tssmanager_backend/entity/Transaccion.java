@@ -72,4 +72,8 @@ public class Transaccion {
     @Column(name = "cuenta_por_pagar_id")
     private Integer cuentaPorPagarId;
 
+    /** Se calcula al listar; no se guarda en BD. */
+    @Transient
+    private Boolean tieneComprobante;
+
 }
