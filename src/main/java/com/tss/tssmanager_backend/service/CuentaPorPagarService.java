@@ -282,14 +282,10 @@ public class CuentaPorPagarService {
         BigDecimal saldoActual = cuenta.getSaldoPendiente() != null ? cuenta.getSaldoPendiente() : cuenta.getMonto();
         LocalDate hoy = LocalDate.now(ZONA_MX);
 
+        boolean quedoPagada = false;
         if (saldoActual.compareTo(BigDecimal.ZERO) <= 0) {
             cuenta.setEstatus("Pagado");
-
-            if (cuenta.getSim() != null) {
-                // Con día de corte se ignora esta fecha y se usa la de la CxP
-                LocalDate fechaParaVigencia = (fechaPago != null) ? fechaPago : hoy;
-                actualizarVigenciaSim(cuenta, fechaParaVigencia);
-            }
+            quedoPagada = true;
 
         } else if (montoPagadoActual.compareTo(BigDecimal.ZERO) > 0) {
             cuenta.setEstatus("En proceso");
@@ -302,7 +298,49 @@ public class CuentaPorPagarService {
             }
         }
 
-        return cuentasPorPagarRepository.save(cuenta);
+        CuentaPorPagar guardada = cuentasPorPagarRepository.save(cuenta);
+        if (quedoPagada) {
+            completarCuentaPagadaSinPago(guardada);
+        }
+        return guardada;
+    }
+
+    /**
+     * Fija el monto y recalcula saldo y estatus con la misma regla del trigger de BD.
+     * Devuelve true solo si la cuenta pasó a "Pagado" desde otro estatus.
+     */
+    static boolean aplicarNuevoMonto(CuentaPorPagar cuenta, BigDecimal nuevoMonto) {
+        boolean yaPagada = "Pagado".equals(cuenta.getEstatus());
+        BigDecimal montoPagado = cuenta.getMontoPagado() != null ? cuenta.getMontoPagado() : BigDecimal.ZERO;
+        BigDecimal nuevoSaldo = nuevoMonto.subtract(montoPagado);
+
+        cuenta.setMonto(nuevoMonto);
+        cuenta.setSaldoPendiente(nuevoSaldo);
+
+        if (nuevoSaldo.compareTo(BigDecimal.ZERO) <= 0) {
+            cuenta.setEstatus("Pagado");
+            return !yaPagada;
+        }
+        if (montoPagado.compareTo(BigDecimal.ZERO) > 0) {
+            cuenta.setEstatus("En proceso");
+        }
+        return false;
+    }
+
+    /**
+     * Para una CxP de SIM que quedó pagada por un ajuste de monto (sin pago): renueva la vigencia y genera
+     * la siguiente CxP igual que un pago normal, pero sin registrar transacción de pago.
+     * Corre en la transacción de quien la llama; si la regeneración falla, lanza la excepción.
+     */
+    public void completarCuentaPagadaSinPago(CuentaPorPagar cuenta) {
+        if (cuenta.getSim() == null || !"Pagado".equals(cuenta.getEstatus())) {
+            return;
+        }
+        actualizarVigenciaSim(cuenta, cuenta.getFechaPago());
+        verificarYRegenerarSiEsNecesario(cuenta, cuenta.getTransaccion(), false, cuenta.getFechaPago(),
+                cuenta.getFormaPago());
+        logger.info("CxP {} de la SIM {} quedó pagada por ajuste de monto: vigencia renovada y regeneración evaluada",
+                cuenta.getId(), cuenta.getSim().getNumero());
     }
 
     @Transactional
