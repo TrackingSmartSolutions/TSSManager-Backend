@@ -9,9 +9,6 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * TSS-005: reglas de estatus de Fulltrack (sin red).
- */
 class FulltrackServiceTest {
 
     /** 30/11/2026 20:00:00 UTC = 14:00 en la Ciudad de México (UTC-6). */

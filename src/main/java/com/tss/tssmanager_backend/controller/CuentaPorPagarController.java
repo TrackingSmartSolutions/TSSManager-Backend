@@ -252,8 +252,6 @@ public class CuentaPorPagarController {
         }
     }
 
-    // ===================== TSS-008: pago masivo M2M / Movistar =====================
-
     @PreAuthorize("hasRole('ADMINISTRADOR')")
     @GetMapping("/pago-masivo/resumen")
     public ResponseEntity<?> resumenPagoMasivo(@RequestParam String categoria) {

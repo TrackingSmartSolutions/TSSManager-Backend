@@ -68,7 +68,7 @@ public interface CuentaPorPagarRepository extends JpaRepository<CuentaPorPagar, 
             "WHERE c.sim.id = :simId AND c.estatus <> 'Pagado'")
     long countCuentasAbiertasPorSim(@Param("simId") Integer simId);
 
-    /** TSS-008: CxP por pagar (Pendiente, En proceso, Vencida) de SIM de una tarifa con fecha hasta {@code fechaLimite}. */
+    /** CxP Pendientes, En proceso y Vencidas de SIM de una tarifa con fecha hasta {@code fechaLimite}. */
     @Query("""
         SELECT c FROM CuentaPorPagar c
         JOIN FETCH c.sim s
@@ -82,7 +82,7 @@ public interface CuentaPorPagarRepository extends JpaRepository<CuentaPorPagar, 
             @Param("tarifa") com.tss.tssmanager_backend.enums.TarifaSimEnum tarifa,
             @Param("fechaLimite") LocalDate fechaLimite);
 
-    /** TSS-001 (ajuste único): CxP abiertas de las SIM de una tarifa. */
+    /** CxP abiertas de las SIM de una tarifa. */
     @Query("""
         SELECT c FROM CuentaPorPagar c
         JOIN FETCH c.sim s

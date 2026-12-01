@@ -55,7 +55,7 @@ public class EquipoService {
     @Autowired
     private FulltrackService fulltrackService;
 
-    /** TSS-005: plataformas internas cuyos equipos se consultan en Fulltrack (nombre normalizado). */
+    /** Plataformas internas cuyos equipos se consultan en Fulltrack. */
     private static final Set<String> PLATAFORMAS_FULLTRACK = Set.of("FULLTRACK", "FBASIC");
 
     private static final Logger logger = LoggerFactory.getLogger(EquipoService.class);
@@ -862,7 +862,7 @@ public class EquipoService {
             logger.error("Error consultando Tracksolid: " + e.getMessage());
         }
 
-        // TSS-005: Fulltrack (equipos de las plataformas "Fulltrack" y "F/Basic"). Si falla, las demás siguen.
+        // Si Fulltrack falla, las demás plataformas siguen
         try {
             List<Map<String, Object>> equiposFT = fulltrackService.obtenerEstatusEquipos(imeisExpirados);
             for (Map<String, Object> dataFT : equiposFT) {

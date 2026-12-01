@@ -31,18 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * TSS-005: estatus de los equipos de la plataforma Fulltrack (Track Solution).
- *
- * <ul>
- *   <li>POST /auth/login y /auth/refresh-token; el access_token (JWT, ~60 min) se guarda en memoria.</li>
- *   <li>GET /trackers/all y GET /events/all (último evento por vehículo): 2 llamadas para toda la flota.</li>
- *   <li>"ras_ras_data_ult_comunicacao" viene en UTC con formato dd/MM/yyyy HH:mm:ss (verificado con
- *       llamada real). Más de 25 minutos sin comunicar = no reportando.</li>
- *   <li>Trackers sin evento o con fecha ilegible: "Sin respuesta".</li>
- * </ul>
- * No escribe credenciales ni tokens en el log.
- */
+/** Estatus Fulltrack: fechas en UTC (dd/MM/yyyy HH:mm:ss); más de 25 min sin comunicar = no reportando. */
 @Service
 public class FulltrackService {
 
@@ -89,11 +78,7 @@ public class FulltrackService {
         return username != null && !username.isBlank() && password != null && !password.isBlank();
     }
 
-    /**
-     * Estatus de los trackers de la cuenta, con la misma forma de mapa que Tracksolid y WhatsGPS:
-     * imei, reportando, motivoDetallado, ultimaConexion, ultimoFix, desfaseMinutos.
-     * Excluye los IMEI expirados. Lanza excepción si Fulltrack no responde.
-     */
+    /** Misma forma de mapa que Tracksolid y WhatsGPS; excluye expirados y lanza excepción si Fulltrack falla. */
     public List<Map<String, Object>> obtenerEstatusEquipos(Set<String> imeisExpirados) {
         if (!estaConfigurado()) {
             logger.warn("Fulltrack: FULLTRACK_USER/FULLTRACK_PASS no configuradas; se omite la consulta");
@@ -127,9 +112,7 @@ public class FulltrackService {
         return resultado;
     }
 
-    // ===================== Reglas (estáticas para poder probarlas sin red) =====================
-
-    /** Evalúa un tracker. {@code tieneEvento=false} o fecha ilegible → "Sin respuesta". */
+    /** Sin evento o con fecha ilegible: "Sin respuesta". */
     static Map<String, Object> evaluar(String imei, String ultimaComunicacion, String ultimoGps,
                                        boolean tieneEvento, Instant ahora) {
         Map<String, Object> info = new LinkedHashMap<>();
@@ -159,7 +142,7 @@ public class FulltrackService {
         return info;
     }
 
-    /** "30/11/2026 20:13:30" en UTC → Instant; null si viene vacía o no tiene el formato esperado. */
+    /** Fecha en UTC a Instant; null si viene vacía o con otro formato. */
     static Instant parsearFechaUtc(String valor) {
         if (valor == null || valor.isBlank()) return null;
         try {
@@ -194,8 +177,6 @@ public class FulltrackService {
             return null;
         }
     }
-
-    // ===================== HTTP y token =====================
 
     /** GET autenticado que devuelve el arreglo "data". Ante 401 vuelve a autenticarse y reintenta una vez. */
     private JsonNode getData(String ruta) {

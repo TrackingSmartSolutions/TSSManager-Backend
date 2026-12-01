@@ -6,9 +6,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
-/**
- * TSS-008: estado del último pago masivo de una categoría. Vive en memoria del backend.
- */
+/** Estado del último pago masivo de una categoría; vive en memoria del backend. */
 @Data
 public class PagoMasivoEstadoDTO {
 
@@ -16,16 +14,13 @@ public class PagoMasivoEstadoDTO {
 
     private String categoria;
     private Estado estado = Estado.INACTIVO;
-    /** Se incrementa en cada ejecución para que el frontend distinga un resultado nuevo de uno viejo. */
+    /** Permite al frontend distinguir un resultado nuevo de uno anterior. */
     private long idEjecucion;
     private LocalDate fechaCorte;
     private int total;
     private int procesadas;
     private BigDecimal montoTotal = BigDecimal.ZERO;
-    /**
-     * CxP generadas por la renovación durante el lote que quedaron con fecha <= fecha de corte
-     * (p. ej. SIM con dos meses de atraso). No se pagan en el mismo lote.
-     */
+    /** CxP que generó la renovación del lote dentro del mismo periodo; no se pagan en ese lote. */
     private int generadasPendientesEnPeriodo;
     private LocalDateTime inicio;
     private LocalDateTime fin;

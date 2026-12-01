@@ -22,17 +22,13 @@ public enum TarifaSimEnum {
 
     /** Grupos fijos (las constantes del enum no pueden referirse a sus propios campos estáticos). */
     private static final class Grupos {
-        /** TSS-003: todas las SIM Telcel van en un solo grupo. */
         static final int TELCEL = 97;
     }
 
     public static final int GRUPO_TELCEL = Grupos.TELCEL;
     public static final int GRUPO_CLIENTES = 99;
 
-    /**
-     * Grupo que le corresponde a una SIM: 99 si es de un cliente; si es de TSS, el grupo fijo de su tarifa
-     * (Telcel 97, M2M 0, Movistar 98).
-     */
+    /** 99 si la SIM es de un cliente; si es de TSS, el grupo fijo de su tarifa. */
     public static int grupoPara(ResponsableSimEnum responsable, TarifaSimEnum tarifa) {
         if (responsable == ResponsableSimEnum.CLIENTE) {
             return GRUPO_CLIENTES;
@@ -77,10 +73,7 @@ public enum TarifaSimEnum {
     public Integer getDiaCorte() { return diaCorte; }
     public boolean tieneDiaCorte() { return diaCorte != null; }
 
-    /**
-     * Día de corte del mes siguiente al de {@code base}.
-     * Ej. M2M: 10-ene → 10-feb; 31-ene → 10-feb.
-     */
+    /** Día de corte del mes siguiente (M2M: 10-ene -> 10-feb; 31-ene -> 10-feb). */
     public LocalDate corteMesSiguiente(LocalDate base) {
         if (diaCorte == null) {
             throw new IllegalStateException("La tarifa " + name() + " no tiene día de corte");
@@ -88,10 +81,7 @@ public enum TarifaSimEnum {
         return base.plusMonths(1).withDayOfMonth(diaCorte);
     }
 
-    /**
-     * Próximo día de corte a partir de {@code hoy} (inclusive).
-     * Ej. M2M: 30-nov → 10-dic; 10-dic → 10-dic; 11-dic → 10-ene.
-     */
+    /** Próximo día de corte a partir de {@code hoy}, inclusive. */
     public LocalDate proximoCorteDesde(LocalDate hoy) {
         if (diaCorte == null) {
             throw new IllegalStateException("La tarifa " + name() + " no tiene día de corte");

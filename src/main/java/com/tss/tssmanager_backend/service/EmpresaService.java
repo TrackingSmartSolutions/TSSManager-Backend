@@ -51,9 +51,6 @@ public class EmpresaService {
     private UsuarioRepository usuarioRepository;
 
     @Autowired
-    private FacturaRepository facturaRepository;
-
-    @Autowired
     private TratoRepository tratoRepository;
 
     @Autowired
@@ -275,7 +272,6 @@ public class EmpresaService {
                     continue;
                 }
 
-                // TSS-006: calculadora única (régimen del emisor). Las notas no llevan impuestos.
                 CalculadoraImpuestosService.Desglose desglose;
                 try {
                     desglose = calculadoraImpuestosService.calcular(solicitud.getSubtotal(), solicitud.getTipo(),

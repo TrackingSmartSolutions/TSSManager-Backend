@@ -407,10 +407,7 @@ public class SimController {
         return ResponseEntity.ok(simService.repararCuentaPorPagarPorNumeroSim(numeroSim));
     }
 
-    /**
-     * TSS-001: ajuste único de vigencias M2M/Movistar al próximo día de corte.
-     * Por defecto es simulación (dryRun=true); con dryRun=false aplica los cambios.
-     */
+    /** Ajuste único de vigencias M2M/Movistar al próximo día de corte; dryRun=true solo simula. */
     @PreAuthorize("hasRole('ADMINISTRADOR')")
     @PostMapping("/ajuste-vigencias-corte")
     public ResponseEntity<AjusteVigenciasReporteDTO> ajustarVigenciasCorte(

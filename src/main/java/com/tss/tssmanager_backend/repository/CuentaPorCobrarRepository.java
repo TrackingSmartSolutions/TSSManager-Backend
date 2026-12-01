@@ -14,7 +14,7 @@ import java.util.Optional;
 
 public interface CuentaPorCobrarRepository extends JpaRepository<CuentaPorCobrar, Integer> {
 
-    /** TSS-002: CxC con comprobante de pago descargable (URL real; excluye UPLOADING y ERROR_UPLOAD). */
+    /** CxC con comprobante descargable (excluye UPLOADING y ERROR_UPLOAD). */
     @Query("SELECT c.id FROM CuentaPorCobrar c WHERE c.comprobantePagoUrl LIKE 'http%'")
     List<Integer> findIdsConComprobante();
     boolean existsByFolio(String folio);

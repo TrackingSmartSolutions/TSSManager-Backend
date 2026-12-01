@@ -5,9 +5,6 @@ import lombok.Data;
 import java.time.LocalDate;
 import java.util.List;
 
-/**
- * TSS-008: confirmación del pago masivo de una categoría (M2M o MOVISTAR).
- */
 @Data
 public class PagoMasivoRequestDTO {
     private String categoria;

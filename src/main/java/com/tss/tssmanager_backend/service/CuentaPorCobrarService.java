@@ -308,11 +308,7 @@ public class CuentaPorCobrarService {
         return convertToDTO(saved);
     }
 
-    /**
-     * TSS-006: recalcula subtotal, IVA, total e importe en letra de una solicitud vinculada a la CxC con la
-     * calculadora única. Si el emisor no tiene régimen, no la toca y deja un aviso. Quien llama ya descartó las timbradas.
-     * @return true si se recalculó
-     */
+    /** Si el emisor no tiene régimen no se recalcula y se deja un aviso. */
     private boolean recalcularMontosSolicitud(SolicitudFacturaNota solicitud, BigDecimal subtotal) {
         CalculadoraImpuestosService.Desglose desglose;
         try {
@@ -342,7 +338,7 @@ public class CuentaPorCobrarService {
 
         for (SolicitudFacturaNota solicitud : cuenta.getSolicitudesFacturasNotas()) {
 
-            // TSS-006: una solicitud timbrada no se modifica (ni conceptos ni montos)
+            // Una solicitud timbrada no se modifica
             if (calculadoraImpuestosService.estaTimbrada(solicitud)) {
                 logger.info("Solicitud {} timbrada: no se actualiza", solicitud.getIdentificador());
                 continue;
@@ -780,7 +776,6 @@ public class CuentaPorCobrarService {
                 || cuenta.getSolicitudesFacturasNotas().isEmpty()) return;
 
         for (SolicitudFacturaNota solicitud : cuenta.getSolicitudesFacturasNotas()) {
-            // TSS-006: calculadora única; las timbradas no se tocan
             if (calculadoraImpuestosService.estaTimbrada(solicitud)) {
                 logger.info("Solicitud {} timbrada: no se actualiza", solicitud.getIdentificador());
                 continue;
