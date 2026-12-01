@@ -74,11 +74,7 @@ public class CuentaPorPagarService {
         marcarComoPagada(id, fechaPago, montoPago, formaPago, usuarioId, regenerarAutomaticamente, cantidadCreditos, null);
     }
 
-    /**
-     * @param fechaTransaccion fecha con la que se registra la transacción del pago. Si es null se usa la
-     *                         fecha de la CxP (comportamiento del pago individual y del calendario).
-     *                         El pago masivo (TSS-008) manda la fecha capturada en su modal.
-     */
+    /** @param fechaTransaccion fecha de la transacción de pago; si es null se usa la de la CxP. */
     @Transactional
     public void marcarComoPagada(Integer id, LocalDate fechaPago, BigDecimal montoPago, String formaPago, Integer usuarioId, boolean regenerarAutomaticamente, Integer cantidadCreditos, LocalDate fechaTransaccion) {
         CuentaPorPagar cuenta = cuentasPorPagarRepository.findByIdForUpdate(id)
@@ -290,7 +286,7 @@ public class CuentaPorPagarService {
             cuenta.setEstatus("Pagado");
 
             if (cuenta.getSim() != null) {
-                // Con día de corte (M2M/Movistar) se ignora esta fecha y se usa la de la CxP (TSS-001)
+                // Con día de corte se ignora esta fecha y se usa la de la CxP
                 LocalDate fechaParaVigencia = (fechaPago != null) ? fechaPago : hoy;
                 actualizarVigenciaSim(cuenta, fechaParaVigencia);
             }
@@ -320,13 +316,7 @@ public class CuentaPorPagarService {
         cuentasPorPagarRepository.delete(cuenta);
     }
 
-    /**
-     * Renueva la vigencia de la SIM ligada a una CxP que quedó pagada.
-     * - Tarifas con día de corte (M2M, Movistar, TSS-001): día de corte del mes siguiente a la fecha de la
-     *   CxP; la fecha real del pago no altera el ciclo y la vigencia solo avanza.
-     * - Resto (Telcel): {@code fechaReferencia} + 30 días, como antes.
-     * Los errores se propagan para que la transacción que paga la CxP se revierta.
-     */
+    /** Con día de corte, el del mes siguiente a la CxP sin retroceder; sin corte, +30 días. Propaga errores. */
     private void actualizarVigenciaSim(CuentaPorPagar cuenta, LocalDate fechaReferencia) {
         Sim sim = cuenta.getSim();
         if (sim == null) {
@@ -425,7 +415,6 @@ public class CuentaPorPagarService {
 
             LocalDate proximaFechaPago;
             if (simAsociada != null && simAsociada.getTarifa() != null && simAsociada.getTarifa().tieneDiaCorte()) {
-                // TSS-001: M2M/Movistar al día de corte del mes siguiente, no +30 días
                 proximaFechaPago = simAsociada.getTarifa().corteMesSiguiente(fechaUltimoPago);
             } else {
                 proximaFechaPago = calcularProximaFechaPago(fechaUltimoPago, transaccionOriginal.getEsquema());

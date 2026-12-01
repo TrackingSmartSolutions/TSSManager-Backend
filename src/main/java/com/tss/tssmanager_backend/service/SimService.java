@@ -77,15 +77,14 @@ public class SimService {
             if (sim.getId() != null && !simRepository.existsById(sim.getId())) {
                 throw new EntityNotFoundException("SIM no encontrada.");
             }
-            // TSS-003: toda SIM de TSS va en el grupo fijo de su tarifa (Telcel 97, M2M 0, Movistar 98).
-            // Ya no hay grupos de línea principal: el campo principal se conserva en BD pero no se usa.
+            // El grupo sale de la tarifa; el campo principal se conserva en BD pero ya no se usa
             sim.setGrupo(TarifaSimEnum.grupoPara(sim.getResponsable(), sim.getTarifa()));
             sim.setPrincipal(PrincipalSimEnum.NO);
 
             // Establecer valores por defecto para SIMs de TSS
             if (sim.getVigencia() == null) {
                 LocalDate hoy = LocalDate.now(ZONA_MX);
-                // TSS-001: alta de M2M/Movistar sin vigencia → día de corte del mes siguiente al registro
+                // M2M/Movistar: día de corte del mes siguiente al registro
                 LocalDate vigenciaDefault = (esSimNueva && sim.getTarifa().tieneDiaCorte())
                         ? sim.getTarifa().corteMesSiguiente(hoy)
                         : hoy;
@@ -201,7 +200,7 @@ public class SimService {
         return savedSim;
     }
 
-    @CacheEvict(value = {"gruposDisponibles", "simsDisponibles"}, allEntries = true)
+    @CacheEvict(value = {"simsDisponibles"}, allEntries = true)
     public void limpiarCacheSims() {
         System.out.println("Cache de SIMs y grupos disponibles limpiado");
     }
@@ -309,10 +308,7 @@ public class SimService {
         return cuentaRepository.save(nuevaCuenta);
     }
 
-    /**
-     * @param cambioVigencia true si el usuario cambió la vigencia. Solo entonces se mueve la fecha de las
-     *                       CxP abiertas; editar otros datos (recarga, equipo, tarifa) no toca fechas (TSS-001).
-     */
+    /** Las fechas de las CxP abiertas solo se mueven si cambió la vigencia. */
     private void actualizarCuentasPorPagarExistentes(Sim sim, boolean cambioVigencia) {
         List<CuentaPorPagar> cuentasExistentes = cuentaPorPagarRepository.findBySimId(sim.getId());
 

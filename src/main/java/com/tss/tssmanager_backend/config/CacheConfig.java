@@ -39,7 +39,6 @@ public class CacheConfig {
                 "calendario-eventos",
                 "dashboard-stats",
                 "reports-data",
-                "gruposDisponibles",
                 "simsDisponibles",
                 "equiposDisponibles"
         ));

@@ -48,7 +48,7 @@ public class TransaccionService {
     public List<Transaccion> obtenerTodas() {
         List<Transaccion> transacciones = transaccionRepository.findAll();
 
-        // TSS-002: marca los ingresos cuya CxC tiene comprobante (una sola consulta extra)
+        // Una sola consulta extra para todos los ingresos
         Set<Integer> cxcConComprobante = new HashSet<>(cuentaPorCobrarRepository.findIdsConComprobante());
         for (Transaccion t : transacciones) {
             t.setTieneComprobante(t.getTipo() == TipoTransaccionEnum.INGRESO

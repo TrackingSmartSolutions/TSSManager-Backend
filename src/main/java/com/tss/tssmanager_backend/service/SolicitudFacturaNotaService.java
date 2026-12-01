@@ -176,7 +176,7 @@ public class SolicitudFacturaNotaService {
     @Transactional
     public Emisor crearEmisor(Emisor emisor, MultipartFile constanciaRegimen) throws Exception {
         logger.info("Creando nuevo emisor: {}", emisor.getNombre());
-        // TSS-006: régimen obligatorio y consistente con el RFC (antes de subir la constancia)
+        // Se valida antes de subir la constancia
         CalculadoraImpuestosService.validarRegimenEmisor(emisor.getRegimenFiscal(), emisor.getRfc());
         emisor.setRegimenFiscal(emisor.getRegimenFiscal().trim());
         if (constanciaRegimen != null && !constanciaRegimen.isEmpty()) {
@@ -201,7 +201,7 @@ public class SolicitudFacturaNotaService {
         existingEmisor.setDireccion(emisor.getDireccion());
         existingEmisor.setRfc(emisor.getRfc());
         existingEmisor.setTelefono(emisor.getTelefono());
-        // TSS-006: régimen obligatorio y consistente con el RFC (antes de subir la constancia)
+        // Se valida antes de subir la constancia
         CalculadoraImpuestosService.validarRegimenEmisor(emisor.getRegimenFiscal(), emisor.getRfc());
         existingEmisor.setRegimenFiscal(emisor.getRegimenFiscal().trim());
         if (constanciaRegimen != null && !constanciaRegimen.isEmpty()) {
@@ -259,7 +259,6 @@ public class SolicitudFacturaNotaService {
         solicitud.setFechaEmision(Date.valueOf(DateUtils.nowInMexico().toLocalDate()));
         solicitud.setFechaModificacion(LocalDateTime.now());
 
-        // TSS-006: impuestos con la calculadora única (régimen del emisor)
         CalculadoraImpuestosService.Desglose desglose = calculadoraImpuestosService.calcular(
                 cuenta.getCantidadCobrar(), solicitud.getTipo(), emisor, solicitud.getCliente());
 
@@ -313,7 +312,7 @@ public class SolicitudFacturaNotaService {
                     .orElseThrow(() -> new ResourceNotFoundException("Cuenta por cobrar no encontrada"));
             existingSolicitud.setCuentaPorCobrar(cuenta);
 
-            // TSS-006: una solicitud timbrada conserva sus montos; si no, se recalcula con la calculadora
+            // Una solicitud timbrada conserva sus montos
             if (calculadoraImpuestosService.estaTimbrada(existingSolicitud)) {
                 logger.info("Solicitud {} timbrada: no se recalculan sus montos", existingSolicitud.getIdentificador());
             } else {
@@ -784,8 +783,6 @@ public class SolicitudFacturaNotaService {
             addTotalRow(rightTable, "IVA (16%):", formatCurrency(solicitud.getIva()),
                     normalFont, boldFont, Color.WHITE);
 
-            // TSS-006: retenciones con la calculadora. Si no cuadran con el total guardado (solicitudes
-            // calculadas con la regla anterior o con otros datos), se imprime una sola línea con la diferencia.
             agregarRetencionesPdf(rightTable, solicitud, normalFont, boldFont);
 
             PdfPCell separatorCell = new PdfPCell();
@@ -813,11 +810,7 @@ public class SolicitudFacturaNotaService {
         document.add(totalsTable);
     }
 
-    /**
-     * TSS-006: imprime las retenciones de la solicitud. El PDF siempre cuadra con el total guardado:
-     * si el desglose de la calculadora no coincide (p. ej. solicitudes anteriores a TSS-006), imprime una sola
-     * línea "Retenciones" con la diferencia subtotal + IVA − total.
-     */
+    /** Si el desglose no cuadra con el total guardado, imprime una sola línea "Retenciones" con la diferencia. */
     private void agregarRetencionesPdf(PdfPTable rightTable, SolicitudFacturaNota solicitud,
                                        Font normalFont, Font boldFont) {
         BigDecimal subtotal = solicitud.getSubtotal() != null ? solicitud.getSubtotal() : BigDecimal.ZERO;

@@ -113,7 +113,7 @@ public class ReporteCuentasPorPagarService {
         return reporte;
     }
 
-    // Una cuenta con abono se reporta "En proceso" aunque haya pasado su fecha (TSS-007).
+    // Una cuenta con abono se reporta "En proceso" aunque haya pasado su fecha
     private String getEstatusReal(CuentaPorPagar cuenta, LocalDate hoy) {
         if ("Pagado".equals(cuenta.getEstatus())) return "Pagado";
         if ("En proceso".equals(cuenta.getEstatus())
@@ -523,8 +523,7 @@ public class ReporteCuentasPorPagarService {
         title.setSpacingAfter(10);
         document.add(title);
 
-        // TSS-003: una tabla por compañía (Telcel, M2M, Movistar), en el orden del catálogo de tarifas.
-        // Se agrupa por la tarifa y no por el grupo de la SIM, así Telcel sale en una sola tabla.
+        // Se agrupa por tarifa y no por grupo de SIM, para que Telcel salga en una sola tabla
         Map<String, List<DatosTelcelEnriquecidos>> agrupadoPorCompania = new LinkedHashMap<>();
         Arrays.stream(TarifaSimEnum.values())
                 .map(TarifaSimEnum::getCompania)
@@ -549,7 +548,6 @@ public class ReporteCuentasPorPagarService {
             listaGrupo.sort(ordenFilas);
             String compania = entry.getKey();
 
-            // Subtítulo con la compañía
             PdfPTable groupHeaderTable = new PdfPTable(1);
             groupHeaderTable.setWidthPercentage(100);
             groupHeaderTable.setSpacingBefore(15);

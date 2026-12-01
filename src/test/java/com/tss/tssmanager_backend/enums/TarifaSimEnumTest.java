@@ -6,9 +6,6 @@ import java.time.LocalDate;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * TSS-001: reglas de día de corte de las tarifas M2M y Movistar.
- */
 class TarifaSimEnumTest {
 
     private static final TarifaSimEnum M2M = TarifaSimEnum.M2M_GLOBAL_15;
@@ -28,7 +25,7 @@ class TarifaSimEnumTest {
         assertEquals(LocalDate.of(2027, 2, 10), M2M.corteMesSiguiente(LocalDate.of(2027, 1, 31)));
         assertEquals(LocalDate.of(2027, 1, 10), M2M.corteMesSiguiente(LocalDate.of(2026, 12, 3)));
         assertEquals(LocalDate.of(2027, 3, 5), MOVISTAR.corteMesSiguiente(LocalDate.of(2027, 2, 28)));
-        // Alta el 30-nov → vigencia 10-dic (M2M) y 5-dic (Movistar)
+        // Alta el 30-nov -> vigencia 10-dic (M2M) y 5-dic (Movistar)
         assertEquals(LocalDate.of(2026, 12, 10), M2M.corteMesSiguiente(LocalDate.of(2026, 11, 30)));
         assertEquals(LocalDate.of(2026, 12, 5), MOVISTAR.corteMesSiguiente(LocalDate.of(2026, 11, 30)));
     }
@@ -63,7 +60,6 @@ class TarifaSimEnumTest {
 
     @Test
     void gruposFijosPorTarifa() {
-        // TSS-003: Telcel en un solo grupo (97)
         assertEquals(97, TarifaSimEnum.POR_SEGUNDO.getGrupoFijo());
         assertEquals(97, TarifaSimEnum.SIN_LIMITE.getGrupoFijo());
         assertEquals(0, M2M.getGrupoFijo());

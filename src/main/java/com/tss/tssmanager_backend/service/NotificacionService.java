@@ -1716,7 +1716,7 @@ public class NotificacionService {
         return estatus;
     }
 
-    // TSS-007: una cuenta con abono es "En proceso" aunque haya pasado su fecha.
+    // Una cuenta con abono es "En proceso" aunque haya pasado su fecha
     private String estatusRealPagar(CuentaPorPagar cuenta) {
         String estatus = cuenta.getEstatus();
         if ("Pagado".equals(estatus)) return "Pagado";

@@ -7,9 +7,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * TSS-001: resultado del ajuste único de vigencias (simulación o aplicación).
- */
 @Data
 public class AjusteVigenciasReporteDTO {
 

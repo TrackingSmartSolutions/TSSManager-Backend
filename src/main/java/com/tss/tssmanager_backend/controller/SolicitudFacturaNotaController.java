@@ -79,7 +79,6 @@ public class SolicitudFacturaNotaController {
         try {
             return ResponseEntity.ok(solicitudService.crearSolicitud(solicitud));
         } catch (IllegalStateException e) {
-            // TSS-006: p. ej. emisor sin régimen fiscal
             return ResponseEntity.badRequest().body(java.util.Map.of("mensaje", e.getMessage()));
         }
     }

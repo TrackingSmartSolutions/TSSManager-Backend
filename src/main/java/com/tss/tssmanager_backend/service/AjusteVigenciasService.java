@@ -23,11 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/**
- * TSS-001: ajuste único, al publicar, de las vigencias de SIM M2M/Movistar y sus CxP Pendientes al
- * próximo día de corte. Las CxP Vencidas y En proceso conservan su fecha (y su SIM su vigencia).
- * Con {@code dryRun = true} solo informa; no escribe nada.
- */
+/** Alinea al próximo corte las vigencias M2M/Movistar y sus CxP Pendientes; Vencidas y En proceso se conservan. */
 @Service
 public class AjusteVigenciasService {
 
@@ -130,7 +126,7 @@ public class AjusteVigenciasService {
             cuentaPorPagarRepository.save(cuenta);
             sim.setVigencia(Date.valueOf(fechaCorte));
             simRepository.save(sim);
-            logger.info("Ajuste de vigencias: SIM {} vigencia {} → {}, CxP {} fecha {} → {}",
+            logger.info("Ajuste de vigencias: SIM {} vigencia {} -> {}, CxP {} fecha {} -> {}",
                     sim.getNumero(), vigencia, fechaCorte, cuenta.getId(), fila.getFechaActual(), fechaCorte);
         }
         return fila;

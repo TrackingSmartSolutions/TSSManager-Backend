@@ -37,19 +37,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
-/**
- * TSS-008: pago masivo de las CxP de SIM M2M o Movistar.
- *
- * <ul>
- *   <li>Incluye las CxP Pendientes, En proceso (solo su saldo) y Vencidas de la categoría con fecha
- *       hasta el próximo día de corte F; nunca las de periodos posteriores.</li>
- *   <li>Cada CxP se paga con {@link CuentaPorPagarService#marcarComoPagada}, así que genera su transacción
- *       individual y dispara la renovación de TSS-001.</li>
- *   <li>Todo o nada: el lote corre en una sola transacción (una conexión del pool). Si una CxP falla se
- *       revierte todo y el estado informa cuál falló y por qué.</li>
- *   <li>Siempre en segundo plano, en un único hilo: solo puede correr un lote a la vez en todo el sistema.</li>
- * </ul>
- */
+/** Pago masivo de CxP M2M/Movistar: todo o nada, en una sola transacción y un lote a la vez. */
 @Service
 public class PagoMasivoCxPService {
 
@@ -147,9 +135,7 @@ public class PagoMasivoCxPService {
         return dto;
     }
 
-    /**
-     * Valida y lanza el lote en segundo plano. Responde de inmediato con el estado EN_CURSO.
-     */
+    /** Valida y lanza el lote en segundo plano; responde de inmediato. */
     public PagoMasivoEstadoDTO iniciar(PagoMasivoRequestDTO request, Integer usuarioId) {
         TarifaSimEnum tarifa = tarifaDeCategoria(request.getCategoria());
         String categoria = tarifa.getCategoria();
@@ -258,7 +244,7 @@ public class PagoMasivoCxPService {
                 synchronized (estado) {
                     estado.setMontoTotal(suma);
                 }
-                // Lo que quede abierto con fecha <= F lo generó la renovación de este lote (D3)
+                // Lo que quede abierto con fecha <= F lo generó la renovación de este lote
                 return cuentaPorPagarRepository.findPorPagarPorTarifaHasta(tarifa, fechaCorte).size();
             });
 

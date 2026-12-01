@@ -10,9 +10,6 @@ import static com.tss.tssmanager_backend.enums.TipoDocumentoSolicitudEnum.NOTA;
 import static com.tss.tssmanager_backend.enums.TipoDocumentoSolicitudEnum.SOLICITUD_DE_FACTURA;
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * TSS-006: cálculo de impuestos según el régimen del emisor.
- */
 class CalculadoraImpuestosServiceTest {
 
     private final CalculadoraImpuestosService calc = new CalculadoraImpuestosService();
@@ -24,8 +21,6 @@ class CalculadoraImpuestosServiceTest {
     private static void assertMonto(String esperado, BigDecimal real) {
         assertEquals(0, bd(esperado).compareTo(real), "esperado " + esperado + " pero fue " + real);
     }
-
-    // ---------------- Casos reales de las facturas ----------------
 
     @Test
     void casoReal1_emisorMoral_receptorMoral601Guanajuato_soloIva() {
@@ -51,8 +46,6 @@ class CalculadoraImpuestosServiceTest {
         assertMonto("30.00", d.impuestoEstatal());
         assertMonto("1691.25", d.total());
     }
-
-    // ---------------- Regla de persona física ----------------
 
     @Test
     void emisorFisica_receptor601FueraDeGuanajuato_soloIsr() {
@@ -96,8 +89,6 @@ class CalculadoraImpuestosServiceTest {
         assertMonto("100.00", d.total());
     }
 
-    // ---------------- Casos borde ----------------
-
     @Test
     void emisorSinRegimen_lanzaError() {
         IllegalStateException e = assertThrows(IllegalStateException.class,
@@ -125,7 +116,7 @@ class CalculadoraImpuestosServiceTest {
 
     @Test
     void redondeoHalfUp_porImpuesto_yTotalComoSuma() {
-        // 0.05 × 0.16 = 0.008 → 0.01; ISR 0.000625 → 0.00; estatal 0.001 → 0.00
+        // 0.05 x 0.16 = 0.008 -> 0.01; ISR 0.000625 -> 0.00; estatal 0.001 -> 0.00
         Desglose d = calc.calcular(bd("0.05"), SOLICITUD_DE_FACTURA, "626", "PF", "601", "Gto.");
         assertMonto("0.01", d.iva());
         assertMonto("0.00", d.isrRetenido());
@@ -133,8 +124,6 @@ class CalculadoraImpuestosServiceTest {
         assertMonto("0.06", d.total());
         assertEquals(2, d.total().scale());
     }
-
-    // ---------------- Guanajuato ----------------
 
     @Test
     void guanajuato_porCpOTexto() {
@@ -153,8 +142,6 @@ class CalculadoraImpuestosServiceTest {
         assertFalse(CalculadoraImpuestosService.esGuanajuato(null));
         assertFalse(CalculadoraImpuestosService.esGuanajuato(""));
     }
-
-    // ---------------- Régimen y RFC del emisor ----------------
 
     @Test
     void clasificacionDeRegimenes() {

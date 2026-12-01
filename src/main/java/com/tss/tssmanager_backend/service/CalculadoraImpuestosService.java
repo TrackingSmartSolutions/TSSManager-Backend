@@ -14,19 +14,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/**
- * TSS-006: único punto de cálculo de impuestos de las solicitudes de factura y notas.
- *
- * <ul>
- *   <li>Nota: sin impuestos, total = subtotal.</li>
- *   <li>Emisor Persona Moral: solo IVA 16% a cualquier receptor, sin retenciones.</li>
- *   <li>Emisor Persona Física (cualquier régimen que no sea de persona moral): la regla de siempre.
- *       IVA 16%; si el receptor es 601 o 627, retención de ISR 1.25% y, si además es de Guanajuato,
- *       2% estatal.</li>
- *   <li>Cada impuesto se redondea a 2 decimales (HALF_UP) y el total es la suma de los redondeados.</li>
- * </ul>
- * Las cotizaciones no usan este servicio.
- */
+/** Cálculo único de impuestos de solicitudes de factura y notas; las cotizaciones no lo usan. */
 @Service
 public class CalculadoraImpuestosService {
 
@@ -36,10 +24,10 @@ public class CalculadoraImpuestosService {
     public static final BigDecimal TASA_ISR_RETENIDO = new BigDecimal("0.0125");
     public static final BigDecimal TASA_ESTATAL = new BigDecimal("0.02");
 
-    /** Regímenes del receptor a los que un emisor Persona Física les retiene ISR (y el estatal en Guanajuato). */
+    /** Receptores a los que un emisor persona física les retiene ISR. */
     public static final Set<String> REGIMENES_RECEPTOR_CON_RETENCION = Set.of("601", "627");
 
-    /** Claves SAT de régimen de personas morales del catálogo del sistema; el resto se trata como persona física. */
+    /** Regímenes de persona moral; el resto se trata como persona física. */
     public static final Set<String> REGIMENES_PERSONA_MORAL =
             Set.of("601", "603", "609", "620", "622", "623", "624", "627", "628");
 
@@ -100,10 +88,6 @@ public class CalculadoraImpuestosService {
         return new Desglose(base, iva, isr, estatal, total, tipoPersona, guanajuato);
     }
 
-    /**
-     * Tipo de persona del emisor según su régimen.
-     * @throws IllegalStateException si el emisor no tiene régimen fiscal
-     */
     public static TipoPersona tipoPersonaDeRegimen(String regimen, String nombreEmisor) {
         if (regimen == null || regimen.isBlank()) {
             throw new IllegalStateException("El emisor " + (nombreEmisor != null ? nombreEmisor : "")
@@ -112,7 +96,6 @@ public class CalculadoraImpuestosService {
         return REGIMENES_PERSONA_MORAL.contains(regimen.trim()) ? TipoPersona.MORAL : TipoPersona.FISICA;
     }
 
-    /** Guanajuato: el domicilio dice "gto"/"guanajuato" o tiene un CP de 36000 a 38999. */
     public static boolean esGuanajuato(String domicilio) {
         if (domicilio == null) {
             return false;
@@ -121,11 +104,7 @@ public class CalculadoraImpuestosService {
         return d.contains("gto") || d.contains("guanajuato") || CP_GUANAJUATO.matcher(d).find();
     }
 
-    /**
-     * Valida que el régimen del emisor sea consistente con su RFC: 12 caracteres = persona moral,
-     * 13 = persona física. Los RFC genéricos del SAT quedan exentos.
-     * @throws IllegalArgumentException con un mensaje para el usuario si no es válido
-     */
+    /** RFC de 12 caracteres = persona moral, 13 = física; los RFC genéricos quedan exentos. */
     public static void validarRegimenEmisor(String regimen, String rfc) {
         if (regimen == null || regimen.isBlank()) {
             throw new IllegalArgumentException("El régimen fiscal del emisor es obligatorio.");
@@ -145,7 +124,6 @@ public class CalculadoraImpuestosService {
         }
     }
 
-    /** Una solicitud está timbrada si ya tiene factura registrada. */
     public boolean estaTimbrada(SolicitudFacturaNota solicitud) {
         return facturaRepository != null
                 && solicitud.getIdentificador() != null
