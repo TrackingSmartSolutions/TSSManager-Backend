@@ -703,12 +703,13 @@ public class EquipoService {
 
                 if (precioActual == null || precioActual.compareTo(new BigDecimal("10.00")) != 0) {
                     try {
-                        simService.actualizarRecargaPorCambioEstatusEquipo(
+                        simService.actualizarRecargaPorCambioEstatusEquipoAislado(
                                 equipo.getSimReferenciada().getId(),
                                 new BigDecimal("10.00")
                         );
                     } catch (Exception e) {
-                        System.err.println("Error al actualizar recarga de SIM: " + e.getMessage());
+                        logger.error("Error al actualizar la recarga de la SIM {} del equipo {}",
+                                equipo.getSimReferenciada().getNumero(), equipo.getId(), e);
                     }
                 }
             }

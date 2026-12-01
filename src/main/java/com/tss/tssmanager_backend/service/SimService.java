@@ -126,12 +126,6 @@ public class SimService {
                 if (esSimNueva && (recargaActual == null || recargaActual.compareTo(new BigDecimal("10.00")) != 0)) {
                     savedSim.setRecarga(new BigDecimal("10.00"));
                     savedSim = simRepository.save(savedSim);
-
-                    try {
-                        cuentaPorPagarRepository.actualizarMontoPorSim(savedSim.getId(), new BigDecimal("10.00"));
-                    } catch (Exception e) {
-                        logger.error("Error actualizando cuentas por pagar de la SIM {}", savedSim.getId(), e);
-                    }
                 }
             }
             else if (equipoVinculado.getEstatus() == EstatusEquipoEnum.ACTIVO ||
@@ -139,12 +133,6 @@ public class SimService {
                 if (esSimNueva && (recargaActual == null || recargaActual.compareTo(new BigDecimal("50.00")) != 0)) {
                     savedSim.setRecarga(new BigDecimal("50.00"));
                     savedSim = simRepository.save(savedSim);
-
-                    try {
-                        cuentaPorPagarRepository.actualizarMontoPorSim(savedSim.getId(), new BigDecimal("50.00"));
-                    } catch (Exception e) {
-                        logger.error("Error actualizando cuentas por pagar de la SIM {}", savedSim.getId(), e);
-                    }
                 }
             }
         }
@@ -163,6 +151,7 @@ public class SimService {
                 throw new RuntimeException("Error crítico al crear transacción automática: " + e.getMessage(), e);
             }
         }
+        List<CuentaPorPagar> quedaronPagadas = new ArrayList<>();
         if (savedSim.getResponsable() == ResponsableSimEnum.TSS && !esSimNueva) {
             try {
                 Integer equipoNuevoId = savedSim.getEquipo() != null ? savedSim.getEquipo().getId() : null;
@@ -185,7 +174,7 @@ public class SimService {
                         logger.info("SIM {} desvinculada de equipo: sus cuentas por pagar pasan a la cuenta BN", savedSim.getNumero());
                     }
 
-                    actualizarCuentasPorPagarExistentes(savedSim, cambioVigencia);
+                    quedaronPagadas = actualizarCuentasPorPagarExistentes(savedSim, cambioVigencia);
                 } else {
                     logger.debug("SIM {}: sin cambios relevantes para sus cuentas por pagar", savedSim.getNumero());
                 }
@@ -193,6 +182,18 @@ public class SimService {
                 logger.error("FALLO al sincronizar cuentas por pagar de la SIM {} (id {}). " +
                                 "La SIM se guardó pero sus cuentas por pagar pueden requerir revisión manual.",
                         savedSim.getNumero(), savedSim.getId(), e);
+            }
+        }
+
+        // Fuera del try anterior: si no se puede generar la siguiente CxP, se cancela toda la edición
+        for (CuentaPorPagar cuenta : quedaronPagadas) {
+            try {
+                cuentaPorPagarService.completarCuentaPagadaSinPago(cuenta);
+            } catch (RuntimeException e) {
+                logger.error("No se pudo generar la siguiente CxP de la SIM {} (CxP {}); se cancela la edición",
+                        savedSim.getNumero(), cuenta.getId(), e);
+                throw new IllegalStateException("No se pudo generar la siguiente cuenta por pagar de la SIM "
+                        + savedSim.getNumero() + ": " + e.getMessage() + ". No se guardaron los cambios.", e);
             }
         }
         limpiarCacheSims();
@@ -308,9 +309,13 @@ public class SimService {
         return cuentaRepository.save(nuevaCuenta);
     }
 
-    /** Las fechas de las CxP abiertas solo se mueven si cambió la vigencia. */
-    private void actualizarCuentasPorPagarExistentes(Sim sim, boolean cambioVigencia) {
+    /**
+     * Las fechas de las CxP abiertas solo se mueven si cambió la vigencia.
+     * Devuelve las CxP que pasaron a "Pagado" por el cambio de recarga.
+     */
+    private List<CuentaPorPagar> actualizarCuentasPorPagarExistentes(Sim sim, boolean cambioVigencia) {
         List<CuentaPorPagar> cuentasExistentes = cuentaPorPagarRepository.findBySimId(sim.getId());
+        List<CuentaPorPagar> quedaronPagadas = new ArrayList<>();
 
         String nuevoNombreCuenta;
         if (sim.getEquipo() != null) {
@@ -346,16 +351,8 @@ public class SimService {
                     transaccion.setMonto(sim.getRecarga());
                     transaccionRepository.save(transaccion);
 
-                    BigDecimal montoPagado = cuenta.getMontoPagado() != null ? cuenta.getMontoPagado() : BigDecimal.ZERO;
-                    BigDecimal nuevoSaldo = sim.getRecarga().subtract(montoPagado);
-
-                    cuenta.setMonto(sim.getRecarga());
-                    cuenta.setSaldoPendiente(nuevoSaldo);
-
-                    if (nuevoSaldo.compareTo(BigDecimal.ZERO) <= 0) {
-                        cuenta.setEstatus("Pagado");
-                    } else if (montoPagado.compareTo(BigDecimal.ZERO) > 0) {
-                        cuenta.setEstatus("En proceso");
+                    if (CuentaPorPagarService.aplicarNuevoMonto(cuenta, sim.getRecarga())) {
+                        quedaronPagadas.add(cuenta);
                     }
                 }
             }
@@ -380,6 +377,7 @@ public class SimService {
 
             cuentaPorPagarRepository.save(cuenta);
         }
+        return quedaronPagadas;
     }
 
     private void actualizarCategoriaPorCambioTarifa(Sim sim) {
@@ -718,29 +716,37 @@ public class SimService {
 
     @Transactional
     public void actualizarRecargaPorCambioEstatusEquipo(Integer simId, BigDecimal nuevaRecarga) {
+        aplicarRecargaPorCambioEstatusEquipo(simId, nuevaRecarga);
+    }
+
+    /** Para el proceso nocturno: transacción propia, así el error de una SIM no revierte las demás. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void actualizarRecargaPorCambioEstatusEquipoAislado(Integer simId, BigDecimal nuevaRecarga) {
+        aplicarRecargaPorCambioEstatusEquipo(simId, nuevaRecarga);
+    }
+
+    private void aplicarRecargaPorCambioEstatusEquipo(Integer simId, BigDecimal nuevaRecarga) {
         Sim sim = simRepository.findById(simId)
                 .orElseThrow(() -> new EntityNotFoundException("SIM no encontrada"));
 
-        BigDecimal recargaAnterior = sim.getRecarga();
         sim.setRecarga(nuevaRecarga);
         simRepository.save(sim);
 
         List<CuentaPorPagar> cuentasPendientes = cuentaPorPagarRepository.findCuentasPendientesPorSim(simId);
 
         for (CuentaPorPagar cuenta : cuentasPendientes) {
-            BigDecimal montoPagado = cuenta.getMontoPagado() != null ? cuenta.getMontoPagado() : BigDecimal.ZERO;
-            BigDecimal nuevoSaldo = nuevaRecarga.subtract(montoPagado);
-
-            cuenta.setMonto(nuevaRecarga);
-            cuenta.setSaldoPendiente(nuevoSaldo);
-
-            if (nuevoSaldo.compareTo(BigDecimal.ZERO) <= 0) {
-                cuenta.setEstatus("Pagado");
-            } else if (montoPagado.compareTo(BigDecimal.ZERO) > 0) {
-                cuenta.setEstatus("En proceso");
-            }
-
+            boolean quedoPagada = CuentaPorPagarService.aplicarNuevoMonto(cuenta, nuevaRecarga);
             cuentaPorPagarRepository.save(cuenta);
+
+            if (quedoPagada) {
+                try {
+                    cuentaPorPagarService.completarCuentaPagadaSinPago(cuenta);
+                } catch (RuntimeException e) {
+                    logger.error("No se pudo generar la siguiente CxP de la SIM {} (CxP {}) al cambiar su recarga a {}",
+                            sim.getNumero(), cuenta.getId(), nuevaRecarga, e);
+                    throw e;
+                }
+            }
         }
     }
 

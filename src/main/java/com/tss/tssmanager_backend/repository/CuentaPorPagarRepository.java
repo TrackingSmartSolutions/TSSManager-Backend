@@ -10,7 +10,6 @@ import org.springframework.data.jpa.repository.Lock;
 import java.util.Optional;
 
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -52,10 +51,6 @@ public interface CuentaPorPagarRepository extends JpaRepository<CuentaPorPagar, 
             "AND c.estatus IN ('Pendiente', 'Vencida') " +
             "AND COALESCE(c.montoPagado, 0) = 0")
     int deleteBySimIdSinPagos(@Param("simId") Integer simId);
-
-    @Modifying
-    @Query("UPDATE CuentaPorPagar c SET c.monto = :nuevoMonto, c.saldoPendiente = :nuevoMonto - COALESCE(c.montoPagado, 0) WHERE c.sim.id = :simId AND c.estatus IN ('Pendiente', 'En proceso')")
-    void actualizarMontoPorSim(@Param("simId") Integer simId, @Param("nuevoMonto") BigDecimal nuevoMonto);
 
     @Query("SELECT c FROM CuentaPorPagar c WHERE c.sim.id = :simId AND c.estatus IN ('Pendiente', 'En proceso')")
     List<CuentaPorPagar> findCuentasPendientesPorSim(@Param("simId") Integer simId);
