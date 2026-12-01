@@ -1,12 +1,12 @@
 target/
 
+### Archivos temporales y dependencias de Node (no se usan en el backend) ###
+temp/
+node_modules/
+
 ### Copias de seguridad y exportaciones locales ###
 storage/
 
 ### Archivos locales del editor/asistente ###
 .claude/
 CLAUDE.md
-
-### Archivos temporales y dependencias de Node (no se usan en el backend) ###
-temp/
-node_modules/
