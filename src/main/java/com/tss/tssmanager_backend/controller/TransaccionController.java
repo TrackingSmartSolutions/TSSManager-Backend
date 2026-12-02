@@ -9,6 +9,7 @@ import com.tss.tssmanager_backend.enums.TipoTransaccionEnum;
 import com.tss.tssmanager_backend.repository.CategoriaTransaccionesRepository;
 import com.tss.tssmanager_backend.repository.CuentaPorPagarRepository;
 import com.tss.tssmanager_backend.repository.CuentasTransaccionesRepository;
+import com.tss.tssmanager_backend.service.ComprobantePagoService;
 import com.tss.tssmanager_backend.service.TransaccionService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -27,6 +28,9 @@ public class TransaccionController {
 
     @Autowired
     private TransaccionService transaccionService;
+
+    @Autowired
+    private ComprobantePagoService comprobantePagoService;
 
     @Autowired
     private CategoriaTransaccionesRepository categoriaTransaccionesRepository;
@@ -124,6 +128,11 @@ public class TransaccionController {
         } catch (Exception e) {
             return new ResponseEntity<>(null, HttpStatus.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    @GetMapping("/transacciones/{id}/download-comprobante")
+    public ResponseEntity<byte[]> descargarComprobanteCxP(@PathVariable Integer id) {
+        return comprobantePagoService.respuestaDescarga(transaccionService.obtenerUrlComprobanteCxP(id));
     }
 
     @DeleteMapping("/transacciones/{id}")

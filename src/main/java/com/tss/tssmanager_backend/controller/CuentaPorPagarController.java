@@ -7,6 +7,7 @@ import com.tss.tssmanager_backend.dto.PagoMasivoResumenDTO;
 import com.tss.tssmanager_backend.dto.RegenerarRequestDTO;
 import com.tss.tssmanager_backend.dto.ReporteCuentasPorPagarDTO;
 import com.tss.tssmanager_backend.entity.CuentaPorPagar;
+import com.tss.tssmanager_backend.service.ComprobantePagoService;
 import com.tss.tssmanager_backend.service.CuentaPorPagarService;
 import com.tss.tssmanager_backend.service.PagoMasivoCxPService;
 import com.tss.tssmanager_backend.security.CustomUserDetails;
@@ -24,6 +25,9 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import org.springframework.web.multipart.MultipartFile;
+
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -41,6 +45,8 @@ public class CuentaPorPagarController {
     private com.tss.tssmanager_backend.service.CalendarioService calendarioService;
     @Autowired
     private PagoMasivoCxPService pagoMasivoCxPService;
+    @Autowired
+    private ComprobantePagoService comprobantePagoService;
 
     private static final Logger logger = LoggerFactory.getLogger(CuentaPorPagarController.class);
 
@@ -74,6 +80,55 @@ public class CuentaPorPagarController {
         } catch (Exception e) {
             return new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /**
+     * Igual que marcar-como-pagada, con comprobante. El archivo se sube antes de abrir la transacción del pago:
+     * si la subida falla no se registra el pago, y si el pago falla se borra el archivo subido.
+     */
+    @PostMapping(value = "/{id}/marcar-como-pagada-con-comprobante", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> marcarComoPagadaConComprobante(
+            @PathVariable Integer id,
+            @RequestParam("montoPago") BigDecimal montoPago,
+            @RequestParam("formaPago") String formaPago,
+            @RequestParam(value = "usuarioId", required = false) Integer usuarioId,
+            @RequestParam(value = "cantidadCreditos", required = false) Integer cantidadCreditos,
+            @RequestPart("comprobante") MultipartFile comprobante) {
+        try {
+            comprobantePagoService.validarPdf(comprobante);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("mensaje", e.getMessage()));
+        }
+
+        ComprobantePagoService.ArchivoSubido archivo;
+        try {
+            archivo = comprobantePagoService.subir(comprobante);
+        } catch (Exception e) {
+            logger.error("Error al subir el comprobante de la CxP {}; no se registró el pago", id, e);
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("mensaje", "No se pudo subir el comprobante. El pago no se registró; intente de nuevo."));
+        }
+
+        try {
+            cuentasPorPagarService.marcarComoPagada(id, null, montoPago, formaPago, usuarioId, false,
+                    cantidadCreditos, null, archivo.url());
+        } catch (IllegalArgumentException e) {
+            comprobantePagoService.eliminar(archivo);
+            return ResponseEntity.badRequest().body(Map.of("mensaje", e.getMessage()));
+        } catch (Exception e) {
+            logger.error("Error al registrar el pago con comprobante de la CxP {}", id, e);
+            comprobantePagoService.eliminar(archivo);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("mensaje", "No se pudo registrar el pago."));
+        }
+
+        calendarioService.invalidarCacheCalendario();
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{id}/download-comprobante")
+    public ResponseEntity<byte[]> descargarComprobante(@PathVariable Integer id) {
+        return comprobantePagoService.respuestaDescarga(cuentasPorPagarService.obtenerUrlUltimoComprobante(id));
     }
 
     @PutMapping("/{id}")

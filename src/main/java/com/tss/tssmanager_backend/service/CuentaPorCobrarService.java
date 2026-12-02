@@ -1,7 +1,5 @@
 package com.tss.tssmanager_backend.service;
 
-import com.cloudinary.Cloudinary;
-import com.tss.tssmanager_backend.config.CloudinaryConfig;
 import com.tss.tssmanager_backend.dto.ConceptoCuentaDTO;
 import com.tss.tssmanager_backend.dto.CuentaPorCobrarDTO;
 import com.tss.tssmanager_backend.entity.*;
@@ -50,7 +48,7 @@ public class CuentaPorCobrarService {
     private CuentasTransaccionesRepository cuentasTransaccionesRepository;
 
     @Autowired
-    private CloudinaryConfig cloudinaryConfig;
+    private ComprobantePagoService comprobantePagoService;
 
     @Autowired
     private CotizacionService cotizacionService;
@@ -395,9 +393,7 @@ public class CuentaPorCobrarService {
             throw new IllegalArgumentException("El monto de pago debe ser mayor a 0 y menor o igual al saldo pendiente");
         }
 
-        if (comprobante.getSize() > 10 * 1024 * 1024) {
-            throw new IllegalArgumentException("El archivo no debe exceder 10MB");
-        }
+        comprobantePagoService.validarTamano(comprobante);
 
         // Actualizar montos
         BigDecimal montoAcumulado = cuenta.getMontoPagado().add(montoPago);
@@ -474,17 +470,7 @@ public class CuentaPorCobrarService {
 
 
         try {
-            Cloudinary cloudinary = cloudinaryConfig.cloudinary();
-            Map<String, Object> uploadOptions = Map.of(
-                    "resource_type", "raw",
-                    "timeout", 30,
-                    "chunk_size", 6000000,
-                    "use_filename", true,
-                    "unique_filename", true
-            );
-
-            Map uploadResult = cloudinary.uploader().upload(comprobante.getBytes(), uploadOptions);
-            String comprobanteUrl = uploadResult.get("url").toString();
+            String comprobanteUrl = comprobantePagoService.subir(comprobante).url();
 
             cuenta.setComprobantePagoUrl(comprobanteUrl);
             savedCuenta = cuentaPorCobrarRepository.save(cuenta);
@@ -686,36 +672,7 @@ public class CuentaPorCobrarService {
         CuentaPorCobrar cuenta = cuentaPorCobrarRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Cuenta por cobrar no encontrada con id: " + id));
 
-        if (cuenta.getComprobantePagoUrl() == null || cuenta.getComprobantePagoUrl().isEmpty()) {
-            throw new ResourceNotFoundException("No se encontró el comprobante de pago asociado a esta cuenta.");
-        }
-
-        // Validar si la URL indica un error de subida
-        if ("ERROR_UPLOAD".equals(cuenta.getComprobantePagoUrl()) ||
-                "UPLOADING".equals(cuenta.getComprobantePagoUrl())) {
-            throw new ResourceNotFoundException("El comprobante de pago no se pudo subir correctamente o está en proceso de subida.");
-        }
-
-        // Validar que la URL sea válida
-        if (!cuenta.getComprobantePagoUrl().startsWith("http://") &&
-                !cuenta.getComprobantePagoUrl().startsWith("https://")) {
-            throw new ResourceNotFoundException("La URL del comprobante de pago no es válida.");
-        }
-
-        // Hacer una solicitud a Cloudinary para obtener el archivo
-        java.net.URL url = new java.net.URL(cuenta.getComprobantePagoUrl());
-        java.net.HttpURLConnection connection = (java.net.HttpURLConnection) url.openConnection();
-        connection.setRequestMethod("GET");
-        connection.connect();
-
-        if (connection.getResponseCode() != 200) {
-            throw new Exception("Error al acceder al archivo en Cloudinary: " + connection.getResponseMessage());
-        }
-
-        byte[] fileContent = connection.getInputStream().readAllBytes();
-        connection.disconnect();
-
-        return fileContent;
+        return comprobantePagoService.descargar(cuenta.getComprobantePagoUrl());
     }
 
     private int calcularEquiposEnCuenta(CuentaPorCobrar cuenta) {

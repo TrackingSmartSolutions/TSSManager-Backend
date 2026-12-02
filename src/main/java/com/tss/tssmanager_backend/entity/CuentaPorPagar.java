@@ -59,4 +59,8 @@ public class CuentaPorPagar {
     @ManyToOne
     @JoinColumn(name = "sim_id")
     private Sim sim;
+
+    /** Se calcula al listar; no se guarda en BD. */
+    @Transient
+    private Boolean tieneComprobante;
 }

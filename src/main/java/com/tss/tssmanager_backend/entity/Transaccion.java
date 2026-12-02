@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import com.tss.tssmanager_backend.enums.TipoTransaccionEnum;
 import com.tss.tssmanager_backend.enums.EsquemaTransaccionEnum;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 @Entity
@@ -72,8 +73,16 @@ public class Transaccion {
     @Column(name = "cuenta_por_pagar_id")
     private Integer cuentaPorPagarId;
 
+    @JsonIgnore
+    @Column(name = "comprobante_pago_url", length = 255)
+    private String comprobantePagoUrl;
+
     /** Se calcula al listar; no se guarda en BD. */
     @Transient
     private Boolean tieneComprobante;
+
+    /** "CXC" o "CXP": indica qué endpoint descarga el comprobante. Se calcula al listar. */
+    @Transient
+    private String origenComprobante;
 
 }

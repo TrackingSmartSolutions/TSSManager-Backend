@@ -8,8 +8,16 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 public interface TransaccionRepository extends JpaRepository<Transaccion, Integer> {
+    @Query("SELECT DISTINCT t.cuentaPorPagarId FROM Transaccion t " +
+            "WHERE t.cuentaPorPagarId IS NOT NULL AND t.comprobantePagoUrl LIKE 'http%'")
+    List<Integer> findCuentaPorPagarIdsConComprobante();
+
+    Optional<Transaccion> findFirstByCuentaPorPagarIdAndComprobantePagoUrlStartingWithOrderByFechaCreacionDescIdDesc(
+            Integer cuentaPorPagarId, String prefijo);
+
     // Obtener años disponibles
     @Query("SELECT DISTINCT YEAR(t.fechaPago) FROM Transaccion t " +
             "WHERE t.fechaPago IS NOT NULL " +

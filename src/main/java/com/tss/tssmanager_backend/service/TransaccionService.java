@@ -51,11 +51,33 @@ public class TransaccionService {
         // Una sola consulta extra para todos los ingresos
         Set<Integer> cxcConComprobante = new HashSet<>(cuentaPorCobrarRepository.findIdsConComprobante());
         for (Transaccion t : transacciones) {
-            t.setTieneComprobante(t.getTipo() == TipoTransaccionEnum.INGRESO
-                    && t.getCuentaPorCobrarId() != null
-                    && cxcConComprobante.contains(t.getCuentaPorCobrarId()));
+            marcarComprobante(t, cxcConComprobante);
         }
         return transacciones;
+    }
+
+    static void marcarComprobante(Transaccion t, Set<Integer> cxcConComprobante) {
+        String origen = null;
+        if (t.getTipo() == TipoTransaccionEnum.INGRESO
+                && t.getCuentaPorCobrarId() != null
+                && cxcConComprobante.contains(t.getCuentaPorCobrarId())) {
+            origen = "CXC";
+        } else if (t.getTipo() == TipoTransaccionEnum.GASTO
+                && t.getCuentaPorPagarId() != null
+                && ComprobantePagoService.esDescargable(t.getComprobantePagoUrl())) {
+            origen = "CXP";
+        }
+        t.setTieneComprobante(origen != null);
+        t.setOrigenComprobante(origen);
+    }
+
+    /** URL del comprobante de un pago de CxP, o null si la transacción no tiene uno descargable. */
+    public String obtenerUrlComprobanteCxP(Integer transaccionId) {
+        return transaccionRepository.findById(transaccionId)
+                .filter(t -> t.getTipo() == TipoTransaccionEnum.GASTO && t.getCuentaPorPagarId() != null)
+                .map(Transaccion::getComprobantePagoUrl)
+                .filter(ComprobantePagoService::esDescargable)
+                .orElse(null);
     }
 
     @Transactional

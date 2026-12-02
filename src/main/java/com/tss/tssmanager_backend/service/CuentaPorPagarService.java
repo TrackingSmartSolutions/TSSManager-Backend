@@ -22,7 +22,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class CuentaPorPagarService {
@@ -61,12 +63,23 @@ public class CuentaPorPagarService {
     private static final ZoneId ZONA_MX = ZoneId.of("America/Mexico_City");
 
     public List<CuentaPorPagar> obtenerTodas(String estatus) {
+        String filtro = ("Todas".equals(estatus) || estatus == null) ? null : estatus;
+        List<CuentaPorPagar> cuentas = cuentasPorPagarRepository.findAllWithRelationsFiltered(filtro);
 
-        if ("Todas".equals(estatus) || estatus == null) {
-            return cuentasPorPagarRepository.findAllWithRelationsFiltered(null);
+        Set<Integer> conComprobante = new HashSet<>(transaccionRepository.findCuentaPorPagarIdsConComprobante());
+        for (CuentaPorPagar cuenta : cuentas) {
+            cuenta.setTieneComprobante(conComprobante.contains(cuenta.getId()));
         }
+        return cuentas;
+    }
 
-        return cuentasPorPagarRepository.findAllWithRelationsFiltered(estatus);
+    /** URL del comprobante del último pago de la CxP que lo tenga, o null. */
+    public String obtenerUrlUltimoComprobante(Integer cuentaPorPagarId) {
+        return transaccionRepository
+                .findFirstByCuentaPorPagarIdAndComprobantePagoUrlStartingWithOrderByFechaCreacionDescIdDesc(
+                        cuentaPorPagarId, "http")
+                .map(Transaccion::getComprobantePagoUrl)
+                .orElse(null);
     }
 
     @Transactional
@@ -77,6 +90,12 @@ public class CuentaPorPagarService {
     /** @param fechaTransaccion fecha de la transacción de pago; si es null se usa la de la CxP. */
     @Transactional
     public void marcarComoPagada(Integer id, LocalDate fechaPago, BigDecimal montoPago, String formaPago, Integer usuarioId, boolean regenerarAutomaticamente, Integer cantidadCreditos, LocalDate fechaTransaccion) {
+        marcarComoPagada(id, fechaPago, montoPago, formaPago, usuarioId, regenerarAutomaticamente, cantidadCreditos, fechaTransaccion, null);
+    }
+
+    /** @param comprobanteUrl URL ya subida del comprobante de este pago; null si no se adjuntó. */
+    @Transactional
+    public void marcarComoPagada(Integer id, LocalDate fechaPago, BigDecimal montoPago, String formaPago, Integer usuarioId, boolean regenerarAutomaticamente, Integer cantidadCreditos, LocalDate fechaTransaccion, String comprobanteUrl) {
         CuentaPorPagar cuenta = cuentasPorPagarRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new IllegalArgumentException("Cuenta por pagar no encontrada con ID: " + id));
 
@@ -136,6 +155,7 @@ public class CuentaPorPagarService {
         transaccionPago.setFechaCreacion(LocalDateTime.now());
         transaccionPago.setFechaModificacion(LocalDateTime.now());
         transaccionPago.setCuentaPorPagarId(cuenta.getId());
+        transaccionPago.setComprobantePagoUrl(comprobanteUrl);
 
         transaccionRepository.save(transaccionPago);
 
