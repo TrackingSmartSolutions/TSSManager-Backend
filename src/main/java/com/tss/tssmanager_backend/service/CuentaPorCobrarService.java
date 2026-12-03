@@ -463,7 +463,7 @@ public class CuentaPorCobrarService {
         transaccion.setEsquema(EsquemaTransaccionEnum.UNICA);
         transaccion.setFechaPago(fechaPago);
         transaccion.setFormaPago(cuenta.getSolicitudesFacturasNotas().get(0).getFormaPago());
-        transaccion.setNotas("Transacción generada automáticamente desde Cuentas por Cobrar");
+        transaccion.setNotas("Transacción generada automáticamente desde Cuentas por Cobrar - " + cuenta.getFolio());
         transaccion.setCuentaPorCobrarId(cuenta.getId());
 
         transaccionService.agregarTransaccion(transaccion);
